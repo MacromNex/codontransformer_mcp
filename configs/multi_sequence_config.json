@@ -1,0 +1,29 @@
+{
+  "_description": "Configuration for multi-sequence generation with diversity control",
+  "_source": "Extracted from examples/use_case_2_multi_sequence_generation.py",
+
+  "model": {
+    "name": "adibvafa/CodonTransformer",
+    "attention_type": "original_full",
+    "device": "auto"
+  },
+
+  "generation": {
+    "num_sequences": 5,
+    "deterministic": false,
+    "temperature": 0.5,
+    "top_p": 0.95,
+    "match_protein": false
+  },
+
+  "defaults": {
+    "protein": "MALWMRLLPLLALLALWGPDPAAAFVNQHLCGSHLVEALYLVCGERGFFYTPKTRREAEDLQVGQVELGG",
+    "organism": "Escherichia coli general"
+  },
+
+  "output": {
+    "fasta_format": true,
+    "include_statistics": true,
+    "include_diversity_analysis": true
+  }
+}

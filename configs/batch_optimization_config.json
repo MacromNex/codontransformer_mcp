@@ -1,0 +1,28 @@
+{
+  "_description": "Configuration for batch optimization of multiple sequences",
+  "_source": "Extracted from examples/use_case_3_batch_optimization.py",
+
+  "model": {
+    "name": "adibvafa/CodonTransformer",
+    "attention_type": "original_full",
+    "device": "auto"
+  },
+
+  "processing": {
+    "deterministic": true,
+    "temperature": 0.2,
+    "batch_size": 1,
+    "max_sequences": null
+  },
+
+  "input": {
+    "required_columns": ["protein_sequence"],
+    "optional_columns": ["organism", "sequence_id", "description"]
+  },
+
+  "output": {
+    "csv_format": true,
+    "include_summary": true,
+    "include_statistics": true
+  }
+}

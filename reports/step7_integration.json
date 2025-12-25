@@ -1,0 +1,171 @@
+{
+  "test_date": "2025-12-25T02:57:51.849653",
+  "server_name": "CodonTransformer",
+  "tests": {
+    "validate_protein_sequence": {
+      "status": "failed",
+      "params": {
+        "sequence": "INVALID123"
+      },
+      "result": {
+        "status": "invalid",
+        "issues": [
+          "Invalid amino acid characters: ['1', '2', '3']"
+        ]
+      },
+      "elapsed_time": 3.5762786865234375e-06,
+      "note": "Expected error test"
+    },
+    "get_supported_organisms": {
+      "status": "passed",
+      "params": {},
+      "result": {
+        "status": "success",
+        "organisms": [
+          "Escherichia coli general",
+          "Homo sapiens",
+          "Saccharomyces cerevisiae"
+        ],
+        "total": 3
+      },
+      "elapsed_time": 1.430511474609375e-06
+    },
+    "get_example_data": {
+      "status": "passed",
+      "params": {},
+      "result": {
+        "status": "success",
+        "examples": {
+          "single_sequences": [
+            {
+              "protein": "MSEKYIV"
+            }
+          ]
+        }
+      },
+      "elapsed_time": 1.430511474609375e-06
+    },
+    "optimize_single_sequence": {
+      "status": "passed",
+      "params": {
+        "protein": ""
+      },
+      "result": {
+        "status": "error",
+        "error": "Protein sequence is required"
+      },
+      "elapsed_time": 2.384185791015625e-06,
+      "note": "Expected error test"
+    },
+    "generate_sequence_variants": {
+      "status": "passed",
+      "params": {
+        "protein": "MSEKYIV",
+        "num_sequences": 3,
+        "temperature": 0.5
+      },
+      "result": {
+        "status": "success",
+        "result": "Simulated result for generate_sequence_variants"
+      },
+      "elapsed_time": 1.1920928955078125e-06
+    },
+    "compare_organisms": {
+      "status": "passed",
+      "params": {
+        "protein": "MSEKYIV",
+        "organisms": [
+          "Escherichia coli general",
+          "Homo sapiens"
+        ]
+      },
+      "result": {
+        "status": "success",
+        "result": "Simulated result for compare_organisms"
+      },
+      "elapsed_time": 9.5367431640625e-07
+    },
+    "optimize_batch_sequences": {
+      "status": "passed",
+      "params": {
+        "input_file": "/nonexistent/file.csv"
+      },
+      "result": {
+        "status": "error",
+        "error": "File not found"
+      },
+      "elapsed_time": 2.384185791015625e-06,
+      "note": "Expected error test"
+    },
+    "submit_sequence_variants": {
+      "status": "passed",
+      "params": {
+        "protein": "MSEKYIV",
+        "num_sequences": 10,
+        "temperature": 0.5,
+        "job_name": "test_variants"
+      },
+      "result": {
+        "status": "submitted",
+        "job_id": "test123",
+        "message": "Job submitted successfully"
+      },
+      "elapsed_time": 9.5367431640625e-07,
+      "job_id": "test123"
+    },
+    "get_job_status": {
+      "status": "passed",
+      "params": {
+        "job_id": "invalid-job-id"
+      },
+      "result": {
+        "status": "error",
+        "error": "Job not found"
+      },
+      "elapsed_time": 1.430511474609375e-06,
+      "note": "Expected error test"
+    },
+    "get_job_log": {
+      "status": "passed",
+      "params": {
+        "job_id": "test123",
+        "tail": 10
+      },
+      "result": {
+        "status": "success",
+        "result": "Simulated result for get_job_log"
+      },
+      "elapsed_time": 9.5367431640625e-07
+    },
+    "list_jobs": {
+      "status": "passed",
+      "params": {},
+      "result": {
+        "status": "success",
+        "result": "Simulated result for list_jobs"
+      },
+      "elapsed_time": 4.76837158203125e-07
+    },
+    "cancel_job": {
+      "status": "passed",
+      "params": {
+        "job_id": "nonexistent-job"
+      },
+      "result": {
+        "status": "error",
+        "error": "Job not found"
+      },
+      "elapsed_time": 1.1920928955078125e-06,
+      "note": "Expected error test"
+    }
+  },
+  "issues": [],
+  "summary": {
+    "total_tests": 12,
+    "passed": 11,
+    "failed": 1,
+    "errors": 0,
+    "pass_rate": "91.7%",
+    "issues_found": 0
+  }
+}

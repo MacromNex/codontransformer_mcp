@@ -1,0 +1,39 @@
+{
+  "_description": "Configuration for cross-organism comparison analysis",
+  "_source": "Extracted from examples/use_case_4_organism_comparison.py",
+
+  "model": {
+    "name": "adibvafa/CodonTransformer",
+    "attention_type": "original_full",
+    "device": "auto"
+  },
+
+  "comparison": {
+    "deterministic": true,
+    "temperature": 0.2,
+    "default_organisms": [
+      "Escherichia coli general",
+      "Bacillus subtilis",
+      "Saccharomyces cerevisiae",
+      "Homo sapiens",
+      "Mus musculus"
+    ]
+  },
+
+  "defaults": {
+    "protein": "MALWMRLLPLLALLALWGPDPAAAFVNQHLCGSHLVEALYLVCGERGFFYTPKTRREAEDLQVGQVELGG"
+  },
+
+  "analysis": {
+    "calculate_similarities": true,
+    "top_similarities": 5,
+    "include_codon_usage": true
+  },
+
+  "output": {
+    "csv_format": true,
+    "create_plots": true,
+    "include_detailed_analysis": true,
+    "plot_dpi": 300
+  }
+}

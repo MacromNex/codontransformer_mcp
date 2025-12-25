@@ -1,0 +1,27 @@
+{
+  "_description": "Configuration for single sequence codon optimization",
+  "_source": "Extracted from examples/use_case_1_single_sequence_optimization.py",
+
+  "model": {
+    "name": "adibvafa/CodonTransformer",
+    "attention_type": "original_full",
+    "device": "auto"
+  },
+
+  "prediction": {
+    "deterministic": true,
+    "temperature": 0.2,
+    "top_p": 0.95,
+    "match_protein": false
+  },
+
+  "defaults": {
+    "protein": "MALWMRLLPLLALLALWGPDPAAAFVNQHLCGSHLVEALYLVCGERGFFYTPKTRREAEDLQVGQVELGG",
+    "organism": "Escherichia coli general"
+  },
+
+  "output": {
+    "include_statistics": true,
+    "format": "formatted_text"
+  }
+}

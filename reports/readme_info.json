@@ -1,0 +1,192 @@
+{
+  "project_name": "CodonTransformer",
+  "description": "Advanced codon optimization for protein sequences using transformer-based neural networks with support for 164+ organisms across all kingdoms of life",
+  "tools": [
+    {
+      "name": "optimize_single_sequence",
+      "type": "sync",
+      "description": "Optimize a single protein sequence to DNA using CodonTransformer",
+      "example_prompt": "Use optimize_single_sequence with protein \"MSEKYIV\" and organism \"Homo sapiens\""
+    },
+    {
+      "name": "generate_sequence_variants",
+      "type": "sync",
+      "description": "Generate multiple DNA sequence variants from a single protein using sampling",
+      "example_prompt": "Use generate_sequence_variants with protein \"MSEKYIV\", num_sequences 10, temperature 0.8"
+    },
+    {
+      "name": "optimize_batch_sequences",
+      "type": "sync",
+      "description": "Batch optimize multiple protein sequences from CSV input",
+      "example_prompt": "Use optimize_batch_sequences with input_file @examples/data/sample_dataset.csv"
+    },
+    {
+      "name": "compare_organisms",
+      "type": "sync",
+      "description": "Compare codon optimization across multiple organisms for the same protein",
+      "example_prompt": "Use compare_organisms with protein \"MSEKYIV\" and organisms [\"Escherichia coli general\", \"Homo sapiens\"]"
+    },
+    {
+      "name": "submit_sequence_variants",
+      "type": "submit",
+      "description": "Submit large-scale sequence variant generation for background processing",
+      "example_prompt": "Use submit_sequence_variants with protein \"MSEKYIV\" and num_sequences 1000"
+    },
+    {
+      "name": "submit_batch_optimization",
+      "type": "submit",
+      "description": "Submit large-scale batch optimization for background processing",
+      "example_prompt": "Use submit_batch_optimization with input_file @examples/data/sample_dataset.csv"
+    },
+    {
+      "name": "submit_organism_comparison",
+      "type": "submit",
+      "description": "Submit extensive organism comparison for background processing",
+      "example_prompt": "Use submit_organism_comparison with protein \"MSEKYIV\" and organisms [\"Escherichia coli general\", \"Homo sapiens\", \"Saccharomyces cerevisiae\"]"
+    },
+    {
+      "name": "submit_batch_variants",
+      "type": "submit",
+      "description": "Submit batch variant generation for multiple proteins",
+      "example_prompt": "Use submit_batch_variants with proteins [\"MSEKYIV\", \"MALWMRLL\"] and num_sequences_per_protein 100"
+    },
+    {
+      "name": "get_job_status",
+      "type": "job_management",
+      "description": "Get the status of a submitted job",
+      "example_prompt": "Use get_job_status with job_id \"abc123\""
+    },
+    {
+      "name": "get_job_result",
+      "type": "job_management",
+      "description": "Get the results of a completed job",
+      "example_prompt": "Use get_job_result with job_id \"abc123\""
+    },
+    {
+      "name": "get_job_log",
+      "type": "job_management",
+      "description": "Get log output from a running or completed job",
+      "example_prompt": "Use get_job_log with job_id \"abc123\" and tail 50"
+    },
+    {
+      "name": "cancel_job",
+      "type": "job_management",
+      "description": "Cancel a running job",
+      "example_prompt": "Use cancel_job with job_id \"abc123\""
+    },
+    {
+      "name": "list_jobs",
+      "type": "job_management",
+      "description": "List all submitted jobs",
+      "example_prompt": "Use list_jobs to see all background jobs"
+    },
+    {
+      "name": "validate_protein_sequence",
+      "type": "utility",
+      "description": "Validate a protein sequence for CodonTransformer compatibility",
+      "example_prompt": "Use validate_protein_sequence with sequence \"MSEKYIV\""
+    },
+    {
+      "name": "get_supported_organisms",
+      "type": "utility",
+      "description": "Get list of organisms supported by CodonTransformer",
+      "example_prompt": "Use get_supported_organisms to see available target organisms"
+    },
+    {
+      "name": "get_example_data",
+      "type": "utility",
+      "description": "Get information about available example datasets for testing",
+      "example_prompt": "Use get_example_data to see sample sequences and formats"
+    }
+  ],
+  "scripts": [
+    {
+      "name": "single_sequence_optimization.py",
+      "description": "Optimize single protein sequence for target organism",
+      "example_command": "python scripts/single_sequence_optimization.py --protein \"MSEKYIV\" --organism \"Escherichia coli general\" --output results/single_output.txt"
+    },
+    {
+      "name": "multi_sequence_generation.py",
+      "description": "Generate multiple DNA variants from a single protein with diversity control",
+      "example_command": "python scripts/multi_sequence_generation.py --protein \"MSEKYIV\" --num-sequences 10 --temperature 0.5 --output variants.fasta"
+    },
+    {
+      "name": "batch_optimization.py",
+      "description": "Process multiple sequences from CSV file efficiently",
+      "example_command": "python scripts/batch_optimization.py --input examples/data/sample_dataset.csv --output batch_results.csv --organism \"Homo sapiens\""
+    },
+    {
+      "name": "organism_comparison.py",
+      "description": "Compare codon optimization strategies across species",
+      "example_command": "python scripts/organism_comparison.py --protein \"MSEKYIV\" --organisms \"Escherichia coli general,Homo sapiens,Saccharomyces cerevisiae\" --output comparison.csv"
+    }
+  ],
+  "demo_data": [
+    {
+      "file": "sample_dataset.csv",
+      "description": "Sample protein sequences from different organisms for batch testing",
+      "used_by": ["optimize_batch_sequences", "batch_optimization.py"]
+    },
+    {
+      "file": "sample_predictions.csv",
+      "description": "Example predictions output showing expected format",
+      "used_by": ["Reference format for all tools"]
+    },
+    {
+      "file": "CodonTransformer_inference_template.xlsx",
+      "description": "Excel template for batch inference setup",
+      "used_by": ["Batch processing guide"]
+    },
+    {
+      "file": "sample_single.txt",
+      "description": "Single sequence example for quick testing",
+      "used_by": ["optimize_single_sequence", "single_sequence_optimization.py"]
+    },
+    {
+      "file": "test_proteins.csv",
+      "description": "Additional test proteins for comprehensive testing",
+      "used_by": ["Various tools and scripts"]
+    }
+  ],
+  "configs": [
+    {
+      "file": "single_sequence_config.json",
+      "description": "Configuration for single sequence optimization",
+      "parameters": {
+        "deterministic": "Use deterministic optimization",
+        "temperature": "Sampling temperature (0.2-0.8)",
+        "organism": "Target organism name",
+        "model": "CodonTransformer model settings",
+        "attention_type": "Attention mechanism type"
+      }
+    },
+    {
+      "file": "multi_sequence_config.json",
+      "description": "Configuration for variant generation settings",
+      "parameters": {
+        "num_sequences": "Number of variants to generate",
+        "temperature": "Diversity control parameter",
+        "top_p": "Nucleus sampling threshold",
+        "match_protein": "Ensure sequences translate back correctly"
+      }
+    },
+    {
+      "file": "batch_optimization_config.json",
+      "description": "Configuration for batch processing parameters",
+      "parameters": {
+        "max_sequences": "Limit number of sequences to process",
+        "organism_override": "Override organism for all sequences",
+        "deterministic": "Prediction mode setting"
+      }
+    },
+    {
+      "file": "organism_comparison_config.json",
+      "description": "Configuration for cross-organism analysis",
+      "parameters": {
+        "organisms": "List of organisms to compare",
+        "plot_options": "Visualization settings",
+        "deterministic": "Prediction mode for comparisons"
+      }
+    }
+  ]
+}
