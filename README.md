@@ -59,47 +59,33 @@ CodonTransformer MCP provides state-of-the-art codon optimization capabilities t
 - 4GB+ RAM (model requires ~2-3GB)
 - 2GB+ disk space for model cache
 
-### Create Environment
-Based on the environment setup from Step 3, follow these commands:
+### Quick Setup
+
+The easiest way to set up the environment is using the provided setup script:
 
 ```bash
-# Navigate to the MCP directory
-cd /home/xux/Desktop/NucleicMCP/NucleicMCP/tool-mcps/codontransformer_mcp
-
-# Check if mamba is available (preferred)
-if command -v mamba &> /dev/null; then
-    PKG_MGR="mamba"
-else
-    PKG_MGR="conda"
-fi
-echo "Using package manager: $PKG_MGR"
-
-# Create conda environment
-$PKG_MGR create -p ./env python=3.10 pip -y
-
-# Activate environment
-$PKG_MGR activate ./env
+cd codontransformer_mcp
+bash quick_setup.sh
 ```
 
-### Install Dependencies
+This will automatically create the environment and install all dependencies including CodonTransformer, PyTorch, and MCP framework.
+
+### Manual Installation (Alternative)
+
+If you prefer manual installation:
 
 ```bash
+# Create conda environment
+mamba create -p ./env python=3.10 pip -y
+mamba activate ./env
+
 # Install core MCP dependencies
 pip install fastmcp loguru --ignore-installed
 
 # Install CodonTransformer dependencies
-pip install biopython>=1.83,<2.0 \
-            CAI-PyPI>=2.0.1,<3.0 \
-            numpy>=1.26.4,<2.0 \
-            onnxruntime>=1.16.3,<3.0 \
-            pandas>=2.0.0,<3.0 \
-            python_codon_tables>=0.1.12,<1.0 \
-            pytorch_lightning>=2.2.1,<3.0 \
-            scikit-learn>=1.2.2,<2.0 \
-            scipy>=1.13.1,<3.0 \
-            torch>=2.0.0,<3.0 \
-            tqdm>=4.66.2,<5.0 \
-            transformers>=4.40.0,<5.0
+pip install biopython CAI-PyPI numpy onnxruntime pandas \
+            python_codon_tables pytorch_lightning scikit-learn \
+            scipy torch tqdm transformers
 
 # Additional packages
 pip install PyYAML requests click ipywidgets
