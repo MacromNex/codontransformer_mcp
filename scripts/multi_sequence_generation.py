@@ -31,6 +31,9 @@ import sys
 DEFAULT_CONFIG = {
     "model": {
         "name": "adibvafa/CodonTransformer",
+        "revision": "9744dcc920d813066391fc828d7a590207f148e8",
+        "sha256": "23994e1e7324e78c9d9da71040e8677c0a635287cf1c7c9ea5096b7eadc44dfd",
+        "size_bytes": 358342232,
         "attention_type": "original_full",
         "device": "auto"
     },
@@ -60,7 +63,12 @@ sys.path.insert(0, str(script_dir))
 
 from lib.io import save_text, load_json, ensure_directory
 from lib.utils import calculate_gc_content, calculate_sequence_diversity, get_device_info
-from lib.codon_prediction import predict_dna_sequence_wrapper, load_model_and_tokenizer
+from lib.codon_prediction import (
+    get_model_provenance,
+    load_model_and_tokenizer,
+    predict_dna_sequence_wrapper,
+    write_model_provenance,
+)
 
 # ==============================================================================
 # Utility functions specific to this script
@@ -147,7 +155,7 @@ def run_multi_sequence_generation(
     try:
         # Load model and tokenizer
         print("Loading CodonTransformer model and tokenizer...")
-        tokenizer, model = load_model_and_tokenizer(device)
+        tokenizer, model = load_model_and_tokenizer(device, config['model'])
         print("✅ Model and tokenizer loaded successfully!")
 
         # Generate multiple sequences
@@ -237,7 +245,8 @@ def run_multi_sequence_generation(
             "metadata": {
                 "input_protein": input_protein,
                 "organism": organism,
-                "config": config
+                "config": config,
+                "model_provenance": get_model_provenance()
             }
         }
 
@@ -265,6 +274,8 @@ def main():
                        help='Nucleus sampling threshold (default: 0.95)')
     parser.add_argument('--output', help='Output file for sequences (FASTA format)')
     parser.add_argument('--stats-output', help='Output file for statistics (CSV format)')
+    parser.add_argument('--provenance-output',
+                       help='Output JSON file for verified model provenance')
     parser.add_argument('--config', '-c', help='Config file (JSON)')
     parser.add_argument('--match-protein', action='store_true',
                        help='Ensure sequences translate back to input protein')
@@ -310,6 +321,11 @@ def main():
             config=config,
             **kwargs
         )
+        if args.provenance_output:
+            write_model_provenance(
+                args.provenance_output,
+                result['metadata']['model_provenance'],
+            )
 
         # Display results
         res = result['result']

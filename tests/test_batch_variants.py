@@ -13,6 +13,9 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "batch_variants.py"
+MODEL_REVISION = "9744dcc920d813066391fc828d7a590207f148e8"
+MODEL_SHA256 = "23994e1e7324e78c9d9da71040e8677c0a635287cf1c7c9ea5096b7eadc44dfd"
+MODEL_SIZE = 358342232
 
 
 def test_batch_variants_cli_is_available():
@@ -25,6 +28,64 @@ def test_batch_variants_cli_is_available():
 
     assert result.returncode == 0, result.stderr
     assert "--proteins-json" in result.stdout
+
+
+def test_batch_variants_uses_pinned_model_config(monkeypatch, tmp_path, capsys):
+    import batch_variants
+
+    class FakeOutput:
+        predicted_dna = "ATGTGGTGGATGTGGTGA"
+
+    calls = []
+
+    def fake_loader(device, model_config=None):
+        calls.append((str(device), model_config))
+        return object(), object()
+
+    monkeypatch.setattr(batch_variants.torch.cuda, "is_available", lambda: False)
+    monkeypatch.setattr(batch_variants, "load_model_and_tokenizer", fake_loader)
+    monkeypatch.setattr(
+        batch_variants,
+        "predict_dna_sequence_wrapper",
+        lambda **kwargs: [FakeOutput()],
+    )
+    monkeypatch.setattr(
+        batch_variants,
+        "get_model_provenance",
+        lambda: {"revision": MODEL_REVISION, "verified": True},
+        raising=False,
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            str(SCRIPT),
+            "--proteins-json",
+            '["MWWMW"]',
+            "--organism",
+            "Escherichia coli general",
+            "--num-sequences",
+            "1",
+            "--output",
+            str(tmp_path / "variants.fasta"),
+            "--stats-output",
+            str(tmp_path / "stats.csv"),
+        ],
+    )
+
+    assert batch_variants.main() == 0
+    assert calls == [
+        (
+            "cpu",
+            {
+                "name": "adibvafa/CodonTransformer",
+                "revision": MODEL_REVISION,
+                "sha256": MODEL_SHA256,
+                "size_bytes": MODEL_SIZE,
+            },
+        )
+    ]
+    assert MODEL_REVISION in capsys.readouterr().out
 
 
 def test_batch_variants_writes_every_protein(tmp_path):

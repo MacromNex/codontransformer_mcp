@@ -32,6 +32,9 @@ import os
 DEFAULT_CONFIG = {
     "model": {
         "name": "adibvafa/CodonTransformer",
+        "revision": "9744dcc920d813066391fc828d7a590207f148e8",
+        "sha256": "23994e1e7324e78c9d9da71040e8677c0a635287cf1c7c9ea5096b7eadc44dfd",
+        "size_bytes": 358342232,
         "attention_type": "original_full",
         "device": "auto"
     },
@@ -59,7 +62,11 @@ sys.path.insert(0, str(script_dir))
 
 from lib.io import save_text, load_json, ensure_directory
 from lib.utils import calculate_gc_content, format_model_output, get_device_info
-from lib.codon_prediction import predict_dna_sequence_wrapper, load_model_and_tokenizer
+from lib.codon_prediction import (
+    get_model_provenance,
+    load_model_and_tokenizer,
+    predict_dna_sequence_wrapper,
+)
 
 # ==============================================================================
 # Core Function (main logic extracted from use case)
@@ -119,7 +126,7 @@ def run_single_sequence_optimization(
     try:
         # Load model and tokenizer
         print("Loading CodonTransformer model and tokenizer...")
-        tokenizer, model = load_model_and_tokenizer(device)
+        tokenizer, model = load_model_and_tokenizer(device, config['model'])
         print("✅ Model and tokenizer loaded successfully!")
 
         # Predict optimized DNA sequence
@@ -180,7 +187,8 @@ def run_single_sequence_optimization(
             "metadata": {
                 "input_protein": input_protein,
                 "organism": organism,
-                "config": config
+                "config": config,
+                "model_provenance": get_model_provenance()
             }
         }
 

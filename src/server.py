@@ -493,7 +493,8 @@ def submit_sequence_variants(
             "temperature": temperature,
             "deterministic": deterministic,
             "output": output_path,
-            "stats-output": stats_output_path
+            "stats-output": stats_output_path,
+            "provenance-output": "@JOB_DIR@/model-provenance.json",
         },
         job_name=job_name or f"variants_{num_sequences}_seqs"
     )
@@ -548,7 +549,8 @@ def submit_batch_optimization(
             "output": output_file,
             "summary-output": summary_file,
             "organism": organism_override,
-            "max-sequences": max_sequences
+            "max-sequences": max_sequences,
+            "provenance-output": "@JOB_DIR@/model-provenance.json",
         },
         job_name=job_name or f"batch_optimization"
     )
@@ -601,7 +603,8 @@ def submit_organism_comparison(
             "input": protein,
             "organisms": organisms_str,
             "output": output_path,
-            "plot-dir": plot_path
+            "plot-dir": plot_path,
+            "provenance-output": "@JOB_DIR@/model-provenance.json",
         },
         job_name=job_name or f"organism_comparison"
     )
@@ -670,7 +673,8 @@ def submit_batch_variants(
             "num-sequences": num_sequences_per_protein,
             "temperature": temperature,
             "output": output_path,
-            "stats-output": stats_output_path
+            "stats-output": stats_output_path,
+            "provenance-output": "@JOB_DIR@/model-provenance.json",
         },
         job_name=job_name or f"batch_variants_{len(cleaned_proteins)}_proteins"
     )

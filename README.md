@@ -55,9 +55,9 @@ CodonTransformer MCP provides state-of-the-art codon optimization capabilities t
 
 ### Prerequisites
 - Conda or Mamba (mamba recommended for faster installation)
-- Python 3.10+
+- Python 3.10
 - 4GB+ RAM (model requires ~2-3GB)
-- 2GB+ disk space for model cache
+- 10GB+ free disk space for dependencies and model cache
 
 ### Quick Setup
 
@@ -68,7 +68,7 @@ cd codontransformer_mcp
 bash quick_setup.sh
 ```
 
-This will automatically create the environment and install all dependencies including CodonTransformer, PyTorch, and MCP framework.
+This will automatically create the environment from `requirements-lock.txt` and install all dependencies including CodonTransformer, PyTorch, and MCP framework.
 
 ### Manual Installation (Alternative)
 
@@ -79,16 +79,10 @@ If you prefer manual installation:
 mamba create -p ./env python=3.10 pip -y
 mamba activate ./env
 
-# Install core MCP dependencies
-pip install fastmcp loguru --ignore-installed
-
-# Install CodonTransformer dependencies
-pip install biopython CAI-PyPI numpy onnxruntime pandas \
-            python_codon_tables pytorch_lightning scikit-learn \
-            scipy torch tqdm transformers
-
-# Additional packages
-pip install PyYAML requests click ipywidgets
+# Install the exact tested dependency set
+python -m pip install --upgrade \
+  pip==25.3 setuptools==70.3.0 wheel==0.48.0
+python -m pip install --no-deps -r requirements-lock.txt
 ```
 
 ---
@@ -548,9 +542,9 @@ python -c "from transformers import AutoTokenizer, AutoModelForCausalLM; print('
 ```bash
 # Check internet connection and HuggingFace cache
 python -c "
-from transformers import AutoTokenizer
-tokenizer = AutoTokenizer.from_pretrained('adibvafa/CodonTransformer')
-print('Model download successful')
+import sys; sys.path.insert(0, 'scripts')
+from lib.codon_prediction import resolve_verified_model_snapshot
+print(resolve_verified_model_snapshot())
 "
 ```
 

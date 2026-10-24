@@ -11,9 +11,25 @@ from pathlib import Path
 
 import torch
 
-from lib.codon_prediction import load_model_and_tokenizer, predict_dna_sequence_wrapper
+from lib.codon_prediction import (
+    MODEL_REVISION,
+    MODEL_SHA256,
+    MODEL_SIZE_BYTES,
+    get_model_provenance,
+    load_model_and_tokenizer,
+    predict_dna_sequence_wrapper,
+    write_model_provenance,
+)
 from lib.io import ensure_directory
 from lib.utils import calculate_gc_content
+
+
+MODEL_CONFIG = {
+    "name": "adibvafa/CodonTransformer",
+    "revision": MODEL_REVISION,
+    "sha256": MODEL_SHA256,
+    "size_bytes": MODEL_SIZE_BYTES,
+}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -24,6 +40,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--temperature", type=float, default=0.5)
     parser.add_argument("--output", required=True)
     parser.add_argument("--stats-output", required=True)
+    parser.add_argument("--provenance-output")
     return parser
 
 
@@ -49,7 +66,11 @@ def main() -> int:
     ensure_directory(stats_path.parent)
 
     print("Loading CodonTransformer model and tokenizer...", flush=True)
-    tokenizer, model = load_model_and_tokenizer(device)
+    tokenizer, model = load_model_and_tokenizer(device, MODEL_CONFIG)
+    provenance = get_model_provenance()
+    print(f"Model provenance: {json.dumps(provenance)}", flush=True)
+    if args.provenance_output:
+        write_model_provenance(args.provenance_output, provenance)
     print("Model loaded; generating variants...", flush=True)
 
     rows = []

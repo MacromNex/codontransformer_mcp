@@ -197,12 +197,17 @@ Use exact names from the 164 supported organisms. Common examples:
 You can extend these examples for specialized analysis:
 
 ```python
-from transformers import AutoTokenizer, BigBirdForMaskedLM
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path("scripts").resolve()))
+
 from CodonTransformer.CodonPrediction import predict_dna_sequence
+from lib.codon_prediction import get_model_provenance, load_model_and_tokenizer
 
 # Load model once for multiple predictions
-tokenizer = AutoTokenizer.from_pretrained("adibvafa/CodonTransformer")
-model = BigBirdForMaskedLM.from_pretrained("adibvafa/CodonTransformer")
+tokenizer, model = load_model_and_tokenizer()
+print(get_model_provenance())
 
 # Your custom analysis logic here
 ```

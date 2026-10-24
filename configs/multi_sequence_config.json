@@ -4,6 +4,9 @@
 
   "model": {
     "name": "adibvafa/CodonTransformer",
+    "revision": "9744dcc920d813066391fc828d7a590207f148e8",
+    "sha256": "23994e1e7324e78c9d9da71040e8677c0a635287cf1c7c9ea5096b7eadc44dfd",
+    "size_bytes": 358342232,
     "attention_type": "original_full",
     "device": "auto"
   },

@@ -28,6 +28,12 @@ from pathlib import Path
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--output")
+parser.add_argument("--provenance-output")
+parser.add_argument(
+    "--provenance-mode",
+    choices=["valid", "invalid", "missing", "binary"],
+    default="valid",
+)
 parser.add_argument("--sleep", type=float, default=0)
 args = parser.parse_args()
 time.sleep(args.sleep)
@@ -38,6 +44,29 @@ if args.output:
         raise SystemExit(5)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps({"status": "ok"}))
+if args.provenance_output and args.provenance_mode != "missing":
+    provenance = Path(args.provenance_output)
+    if not provenance.is_absolute():
+        print("provenance output must be absolute", file=sys.stderr)
+        raise SystemExit(6)
+    provenance.parent.mkdir(parents=True, exist_ok=True)
+    if args.provenance_mode == "binary":
+        provenance.write_bytes(bytes([255, 254, 0]))
+        print("fake job complete", flush=True)
+        raise SystemExit(0)
+    data = {
+        "model_id": "adibvafa/CodonTransformer",
+        "revision": "9744dcc920d813066391fc828d7a590207f148e8",
+        "sha256": "23994e1e7324e78c9d9da71040e8677c0a635287cf1c7c9ea5096b7eadc44dfd",
+        "size_bytes": 358342232,
+        "snapshot_path": "/data1024/model",
+        "cache_dir": "/data1024/cache",
+        "verified": True,
+        "device": "cpu",
+    }
+    if args.provenance_mode == "invalid":
+        data.pop("cache_dir")
+    provenance.write_text(json.dumps(data))
 print("fake job complete", flush=True)
 """
 
@@ -100,6 +129,132 @@ def test_job_default_output_and_artifact_manifest(tmp_path):
     )
     assert artifact["size"] > 0
     assert len(artifact["sha256"]) == 64
+
+
+def test_job_manifest_includes_structured_model_provenance(tmp_path):
+    script = tmp_path / "fake_job.py"
+    script.write_text(FAKE_JOB, encoding="utf-8")
+    manager = JobManager(jobs_dir=tmp_path / "jobs")
+
+    submitted = manager.submit_job(
+        str(script),
+        {
+            "output": "@JOB_DIR@/result.json",
+            "provenance-output": "@JOB_DIR@/model-provenance.json",
+        },
+        job_name="provenance-test",
+    )
+    terminal = wait_terminal(manager, submitted["job_id"])
+    result = manager.get_job_result(submitted["job_id"])
+
+    assert terminal["status"] == "completed"
+    assert result["status"] == "success"
+    provenance = result["result"]["model_provenance"]
+    assert provenance["revision"] == "9744dcc920d813066391fc828d7a590207f148e8"
+    assert provenance["verified"] is True
+    assert provenance["device"] == "cpu"
+    assert any(
+        artifact["arg"] == "provenance-output"
+        for artifact in result["result"]["artifacts"]
+    )
+
+
+def test_job_fails_when_requested_provenance_is_missing(tmp_path):
+    script = tmp_path / "fake_job.py"
+    script.write_text(FAKE_JOB, encoding="utf-8")
+    manager = JobManager(jobs_dir=tmp_path / "jobs")
+
+    submitted = manager.submit_job(
+        str(script),
+        {
+            "output": "@JOB_DIR@/result.json",
+            "provenance-output": "@JOB_DIR@/model-provenance.json",
+            "provenance-mode": "missing",
+        },
+        job_name="missing-provenance",
+    )
+    terminal = wait_terminal(manager, submitted["job_id"])
+    result = manager.get_job_result(submitted["job_id"])
+
+    assert terminal["status"] == "completed"
+    assert result["status"] == "error"
+    assert "provenance" in result["error"].lower()
+
+
+def test_job_rejects_incomplete_provenance_schema(tmp_path):
+    script = tmp_path / "fake_job.py"
+    script.write_text(FAKE_JOB, encoding="utf-8")
+    manager = JobManager(jobs_dir=tmp_path / "jobs")
+
+    submitted = manager.submit_job(
+        str(script),
+        {
+            "output": "@JOB_DIR@/result.json",
+            "provenance-output": "@JOB_DIR@/model-provenance.json",
+            "provenance-mode": "invalid",
+        },
+        job_name="invalid-provenance",
+    )
+    terminal = wait_terminal(manager, submitted["job_id"])
+    result = manager.get_job_result(submitted["job_id"])
+
+    assert terminal["status"] == "completed"
+    assert result["status"] == "error"
+    assert "cache_dir" in result["error"]
+
+
+def test_job_rejects_non_utf8_provenance(tmp_path):
+    script = tmp_path / "fake_job.py"
+    script.write_text(FAKE_JOB, encoding="utf-8")
+    manager = JobManager(jobs_dir=tmp_path / "jobs")
+
+    submitted = manager.submit_job(
+        str(script),
+        {
+            "output": "@JOB_DIR@/result.json",
+            "provenance-output": "@JOB_DIR@/model-provenance.json",
+            "provenance-mode": "binary",
+        },
+        job_name="binary-provenance",
+    )
+    terminal = wait_terminal(manager, submitted["job_id"])
+    result = manager.get_job_result(submitted["job_id"])
+
+    assert terminal["status"] == "completed"
+    assert result["status"] == "error"
+    assert "provenance" in result["error"].lower()
+
+
+def test_no_manifest_fallback_does_not_bypass_requested_provenance(tmp_path):
+    jobs_dir = tmp_path / "jobs"
+    job_id = "abcdef12"
+    job_dir = jobs_dir / job_id
+    job_dir.mkdir(parents=True)
+    result_file = job_dir / "result.json"
+    result_file.write_text('{"status": "ok"}', encoding="utf-8")
+    metadata = {
+        "job_id": job_id,
+        "job_name": "fallback",
+        "status": "completed",
+        "submitted_at": "2026-01-01T00:00:00",
+        "started_at": "2026-01-01T00:00:01",
+        "completed_at": "2026-01-01T00:00:02",
+        "returncode": 0,
+        "error": None,
+        "args": {
+            "output": str(result_file),
+            "provenance-output": str(job_dir / "model-provenance.json"),
+        },
+    }
+    (job_dir / "metadata.json").write_text(
+        json.dumps(metadata), encoding="utf-8"
+    )
+    manager = JobManager(jobs_dir=jobs_dir)
+
+    result = manager.get_job_result(job_id)
+
+    assert result["status"] == "error"
+    assert "provenance" in result["error"].lower()
 
 
 def test_batch_submission_never_defaults_output_to_input(server_module):
@@ -182,6 +337,54 @@ def test_batch_variants_rejects_empty_list(server_module):
 
     assert payload["status"] == "error"
     assert calls == []
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "arguments"),
+    [
+        ("submit_sequence_variants", {"protein": "MWWMW"}),
+        (
+            "submit_batch_optimization",
+            {"input_file": "/data1024/input.csv"},
+        ),
+        ("submit_organism_comparison", {"protein": "MWWMW"}),
+        ("submit_batch_variants", {"proteins": ["MWWMW"]}),
+    ],
+)
+def test_async_submissions_request_job_provenance(
+    server_module, tool_name, arguments
+):
+    server, calls = server_module
+
+    payload = getattr(server, tool_name).fn(**arguments)
+
+    assert payload["status"] == "submitted"
+    assert (
+        calls[0]["args"]["provenance-output"]
+        == "@JOB_DIR@/model-provenance.json"
+    )
+
+
+@pytest.mark.parametrize(
+    "script_name",
+    [
+        "multi_sequence_generation.py",
+        "batch_optimization.py",
+        "organism_comparison.py",
+        "batch_variants.py",
+    ],
+)
+def test_async_scripts_expose_provenance_output(script_name):
+    result = subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / script_name), "--help"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        env=os.environ.copy() | {"PYTHONDONTWRITEBYTECODE": "1"},
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "--provenance-output" in result.stdout
 
 
 def test_manager_recovers_and_cancels_running_job(tmp_path):

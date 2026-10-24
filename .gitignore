@@ -12,6 +12,8 @@ claude_outputs/
 .claude/
 .pipeline/
 env/
+.setup-bootstrap/
+.cache/
 templates/
 .gemini/
 repo/

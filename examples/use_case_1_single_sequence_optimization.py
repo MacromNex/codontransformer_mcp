@@ -28,6 +28,10 @@ import os
 # Add the CodonTransformer repository to the Python path
 repo_path = os.path.join(os.path.dirname(__file__), '..', 'repo', 'CodonTransformer')
 sys.path.insert(0, os.path.abspath(repo_path))
+scripts_path = os.path.join(os.path.dirname(__file__), '..', 'scripts')
+sys.path.insert(0, os.path.abspath(scripts_path))
+
+from lib.codon_prediction import get_model_provenance, load_model_and_tokenizer
 
 def main():
     parser = argparse.ArgumentParser(description='Single sequence codon optimization with CodonTransformer')
@@ -51,7 +55,6 @@ def main():
 
     try:
         # Import CodonTransformer modules
-        from transformers import AutoTokenizer, BigBirdForMaskedLM
         from CodonTransformer.CodonPrediction import predict_dna_sequence
         from CodonTransformer.CodonJupyter import format_model_output
 
@@ -70,9 +73,9 @@ def main():
 
         # Load model and tokenizer
         print("Loading CodonTransformer model and tokenizer...")
-        tokenizer = AutoTokenizer.from_pretrained("adibvafa/CodonTransformer")
-        model = BigBirdForMaskedLM.from_pretrained("adibvafa/CodonTransformer").to(device)
+        tokenizer, model = load_model_and_tokenizer(device)
         print("✅ Model and tokenizer loaded successfully!")
+        print(f"Model provenance: {get_model_provenance()}")
         print()
 
         # Predict optimized DNA sequence

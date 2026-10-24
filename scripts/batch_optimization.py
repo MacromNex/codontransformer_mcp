@@ -35,6 +35,9 @@ import sys
 DEFAULT_CONFIG = {
     "model": {
         "name": "adibvafa/CodonTransformer",
+        "revision": "9744dcc920d813066391fc828d7a590207f148e8",
+        "sha256": "23994e1e7324e78c9d9da71040e8677c0a635287cf1c7c9ea5096b7eadc44dfd",
+        "size_bytes": 358342232,
         "attention_type": "original_full",
         "device": "auto"
     },
@@ -63,7 +66,12 @@ sys.path.insert(0, str(script_dir))
 
 from lib.io import save_text, load_json, ensure_directory
 from lib.utils import calculate_gc_content, get_device_info
-from lib.codon_prediction import predict_dna_sequence_wrapper, load_model_and_tokenizer
+from lib.codon_prediction import (
+    get_model_provenance,
+    load_model_and_tokenizer,
+    predict_dna_sequence_wrapper,
+    write_model_provenance,
+)
 
 # ==============================================================================
 # Core Function (main logic extracted from use case)
@@ -149,7 +157,7 @@ def run_batch_optimization(
 
         # Load model and tokenizer
         print("Loading CodonTransformer model and tokenizer...")
-        tokenizer, model = load_model_and_tokenizer(device)
+        tokenizer, model = load_model_and_tokenizer(device, config['model'])
         print("✅ Model and tokenizer loaded successfully!")
 
         # Process sequences
@@ -282,7 +290,8 @@ def run_batch_optimization(
             "metadata": {
                 "input_file": str(input_file),
                 "organism_override": organism_override,
-                "config": config
+                "config": config,
+                "model_provenance": get_model_provenance()
             }
         }
 
@@ -335,6 +344,8 @@ def main():
                        help='Output CSV file for results (auto-generated if not provided)')
     parser.add_argument('--summary-output',
                        help='Output text file for the summary (optional)')
+    parser.add_argument('--provenance-output',
+                       help='Output JSON file for verified model provenance')
     parser.add_argument('--organism',
                        help='Override organism for all sequences')
     parser.add_argument('--max-sequences', type=int,
@@ -384,6 +395,11 @@ def main():
             config=config,
             **kwargs
         )
+        if args.provenance_output:
+            write_model_provenance(
+                args.provenance_output,
+                result['metadata']['model_provenance'],
+            )
 
         # Display results
         res = result['result']

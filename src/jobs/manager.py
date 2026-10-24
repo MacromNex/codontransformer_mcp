@@ -180,6 +180,7 @@ class JobManager:
             "stats_output_file",
             "summary-output",
             "plot-dir",
+            "provenance-output",
         }
         job_dir = self._job_dir(job_id)
         ignored = {
@@ -221,6 +222,48 @@ class JobManager:
                 digest.update(chunk)
         return digest.hexdigest()
 
+    @staticmethod
+    def _validate_model_provenance(provenance: Any) -> Optional[str]:
+        if not isinstance(provenance, dict):
+            return "Model provenance must be a JSON object"
+        required = {
+            "model_id",
+            "revision",
+            "sha256",
+            "size_bytes",
+            "snapshot_path",
+            "cache_dir",
+            "verified",
+            "device",
+        }
+        missing = sorted(required - set(provenance))
+        if missing:
+            return f"Model provenance missing fields: {missing}"
+        errors = []
+        if not re.fullmatch(r"[0-9a-f]{40}", str(provenance["revision"])):
+            errors.append("revision")
+        if not re.fullmatch(
+            r"[0-9a-f]{64}", str(provenance["sha256"]).lower()
+        ):
+            errors.append("sha256")
+        size_bytes = provenance["size_bytes"]
+        if (
+            isinstance(size_bytes, bool)
+            or not isinstance(size_bytes, int)
+            or size_bytes <= 0
+        ):
+            errors.append("size_bytes")
+        for field in ("model_id", "snapshot_path", "cache_dir", "device"):
+            if not isinstance(provenance[field], str) or not provenance[field]:
+                errors.append(field)
+        if provenance["verified"] is not True:
+            errors.append("verified")
+        if errors:
+            return "Model provenance has invalid fields: " + ", ".join(
+                sorted(set(errors))
+            )
+        return None
+
     def _write_artifact_manifest(
         self,
         job_id: str,
@@ -228,6 +271,33 @@ class JobManager:
         artifacts: Optional[list[Dict[str, Any]]] = None,
     ):
         job_dir = self._job_dir(job_id)
+        configured_provenance = metadata.get("args", {}).get(
+            "provenance-output"
+        )
+        provenance_path = (
+            Path(configured_provenance)
+            if configured_provenance
+            else job_dir / "model-provenance.json"
+        )
+        model_provenance = None
+        model_provenance_error = None
+        if configured_provenance and not provenance_path.is_file():
+            model_provenance_error = (
+                f"Requested model provenance file is missing: {provenance_path}"
+            )
+        elif provenance_path.exists():
+            try:
+                model_provenance = json.loads(
+                    provenance_path.read_text(encoding="utf-8")
+                )
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                model_provenance_error = (
+                    f"Invalid model provenance JSON: {exc}"
+                )
+            else:
+                model_provenance_error = self._validate_model_provenance(
+                    model_provenance
+                )
         manifest = {
             "job_id": job_id,
             "job_name": metadata.get("job_name"),
@@ -238,6 +308,8 @@ class JobManager:
             "completed_at": metadata.get("completed_at"),
             "returncode": metadata.get("returncode"),
             "error": metadata.get("error"),
+            "model_provenance": model_provenance,
+            "model_provenance_error": model_provenance_error,
             "artifacts": (
                 artifacts
                 if artifacts is not None
@@ -426,9 +498,15 @@ class JobManager:
         if manifest_path.exists():
             try:
                 manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-            except json.JSONDecodeError:
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
                 manifest = None
             if manifest and manifest.get("artifacts"):
+                if manifest.get("model_provenance_error"):
+                    return {
+                        "status": "error",
+                        "error": manifest["model_provenance_error"],
+                        "job_id": job_id,
+                    }
                 return {
                     "status": "success",
                     "result": manifest,
@@ -456,6 +534,37 @@ class JobManager:
 
         # Check for other output files mentioned in args
         args = metadata.get("args", {})
+        provenance_arg = args.get("provenance-output")
+        if provenance_arg:
+            provenance_path = Path(provenance_arg)
+            if not provenance_path.is_file():
+                return {
+                    "status": "error",
+                    "error": (
+                        "Requested model provenance file is missing: "
+                        f"{provenance_path}"
+                    ),
+                    "job_id": job_id,
+                }
+            try:
+                provenance = json.loads(
+                    provenance_path.read_text(encoding="utf-8")
+                )
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                return {
+                    "status": "error",
+                    "error": f"Invalid model provenance JSON: {exc}",
+                    "job_id": job_id,
+                }
+            provenance_error = self._validate_model_provenance(provenance)
+            if provenance_error:
+                return {
+                    "status": "error",
+                    "error": provenance_error,
+                    "job_id": job_id,
+                }
+            result_data["model_provenance"] = provenance
+
         for arg_name in ["output", "output_file", "stats_output_file"]:
             if arg_name in args and args[arg_name]:
                 output_path = Path(args[arg_name])

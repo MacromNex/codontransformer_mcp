@@ -21,17 +21,28 @@ Examples:
 """
 
 import argparse
+import os
+from pathlib import Path
+
+os.environ.setdefault(
+    "MPLCONFIGDIR",
+    str(Path(__file__).resolve().parents[1] / ".cache" / "matplotlib"),
+)
+
 import pandas as pd
 import torch
 import sys
 import matplotlib.pyplot as plt
 import seaborn as sns
 from tqdm import tqdm
-import os
 
 # Add the CodonTransformer repository to the Python path
 repo_path = os.path.join(os.path.dirname(__file__), '..', 'repo', 'CodonTransformer')
 sys.path.insert(0, os.path.abspath(repo_path))
+scripts_path = os.path.join(os.path.dirname(__file__), '..', 'scripts')
+sys.path.insert(0, os.path.abspath(scripts_path))
+
+from lib.codon_prediction import get_model_provenance, load_model_and_tokenizer
 
 def calculate_gc_content(dna_sequence):
     """Calculate GC content of a DNA sequence."""
@@ -104,7 +115,6 @@ def main():
 
     try:
         # Import CodonTransformer modules
-        from transformers import AutoTokenizer, BigBirdForMaskedLM
         from CodonTransformer.CodonPrediction import predict_dna_sequence
 
         print("🧬 CodonTransformer Organism Comparison")
@@ -127,9 +137,9 @@ def main():
 
         # Load model and tokenizer
         print("Loading CodonTransformer model and tokenizer...")
-        tokenizer = AutoTokenizer.from_pretrained("adibvafa/CodonTransformer")
-        model = BigBirdForMaskedLM.from_pretrained("adibvafa/CodonTransformer").to(device)
+        tokenizer, model = load_model_and_tokenizer(device)
         print("✅ Model and tokenizer loaded successfully!")
+        print(f"Model provenance: {get_model_provenance()}")
         print()
 
         # Process each organism

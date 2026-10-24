@@ -17,6 +17,7 @@ Example:
 # Minimal Imports (only essential packages)
 # ==============================================================================
 import argparse
+import os
 from pathlib import Path
 from typing import Union, Optional, Dict, Any, List
 import json
@@ -26,6 +27,10 @@ import torch
 import pandas as pd
 
 # Optional plotting (graceful degradation)
+os.environ.setdefault(
+    "MPLCONFIGDIR",
+    str(Path(__file__).resolve().parents[1] / ".cache" / "matplotlib"),
+)
 try:
     import matplotlib.pyplot as plt
     import seaborn as sns
@@ -42,6 +47,9 @@ import sys
 DEFAULT_CONFIG = {
     "model": {
         "name": "adibvafa/CodonTransformer",
+        "revision": "9744dcc920d813066391fc828d7a590207f148e8",
+        "sha256": "23994e1e7324e78c9d9da71040e8677c0a635287cf1c7c9ea5096b7eadc44dfd",
+        "size_bytes": 358342232,
         "attention_type": "original_full",
         "device": "auto"
     },
@@ -80,7 +88,12 @@ sys.path.insert(0, str(script_dir))
 
 from lib.io import save_text, load_json, ensure_directory
 from lib.utils import calculate_gc_content, calculate_codon_usage_similarity, get_device_info
-from lib.codon_prediction import predict_dna_sequence_wrapper, load_model_and_tokenizer
+from lib.codon_prediction import (
+    get_model_provenance,
+    load_model_and_tokenizer,
+    predict_dna_sequence_wrapper,
+    write_model_provenance,
+)
 
 # ==============================================================================
 # Plotting utilities (optional)
@@ -192,7 +205,7 @@ def run_organism_comparison(
 
         # Load model and tokenizer
         print("\nLoading CodonTransformer model and tokenizer...")
-        tokenizer, model = load_model_and_tokenizer(device)
+        tokenizer, model = load_model_and_tokenizer(device, config['model'])
         print("✅ Model and tokenizer loaded successfully!")
 
         # Process each organism
@@ -307,7 +320,8 @@ def run_organism_comparison(
             "metadata": {
                 "input_protein": input_protein,
                 "organisms": organisms,
-                "config": config
+                "config": config,
+                "model_provenance": get_model_provenance()
             }
         }
 
@@ -379,6 +393,8 @@ def main():
                        help='Output CSV file for results')
     parser.add_argument('--plot-dir',
                        help='Directory to save plots')
+    parser.add_argument('--provenance-output',
+                       help='Output JSON file for verified model provenance')
     parser.add_argument('--deterministic', action='store_true', default=True,
                        help='Use deterministic prediction (default: True)')
     parser.add_argument('--temperature', type=float, default=0.2,
@@ -428,6 +444,11 @@ def main():
             config=config,
             **kwargs
         )
+        if args.provenance_output:
+            write_model_provenance(
+                args.provenance_output,
+                result['metadata']['model_provenance'],
+            )
 
         # Display results
         res = result['result']
