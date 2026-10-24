@@ -110,34 +110,40 @@ $PKG_MGR activate ./env
 
 # Run script with default protein
 python scripts/single_sequence_optimization.py \
-  --protein "MSEKYIV" \
+  --input "MSEKYIV" \
   --organism "Escherichia coli general" \
   --output results/single_output.txt
 ```
 
 **Parameters:**
-- `--protein, -p`: Protein sequence to optimize (required)
+- `--input, -i`: Protein sequence to optimize (required)
 - `--organism, -o`: Target organism name (default: "Escherichia coli general")
-- `--deterministic`: Use deterministic optimization (default: True)
-- `--temperature, -t`: Sampling temperature 0.2-0.8 (default: 0.2)
+- `--deterministic`: Enable deterministic optimization
+- `--temperature`: Sampling temperature 0.2-0.8 (default: 0.2)
 - `--output`: Output file path (optional)
+- `--config, -c`: JSON configuration file (optional)
 
 #### Multi-Sequence Generation
 
 ```bash
 python scripts/multi_sequence_generation.py \
-  --protein "MSEKYIV" \
+  --input "MSEKYIV" \
   --num-sequences 10 \
   --temperature 0.5 \
   --output variants.fasta
 ```
 
 **Parameters:**
-- `--protein, -p`: Protein sequence to optimize (required)
+- `--input, -i`: Protein sequence to optimize (required)
 - `--organism, -o`: Target organism (default: "Escherichia coli general")
-- `--num-sequences, -n`: Number of variants to generate (default: 5)
-- `--temperature, -t`: Diversity control 0.2-0.8 (default: 0.5)
+- `--num-sequences`: Number of variants to generate (default: 5)
+- `--temperature`: Diversity control 0.2-0.8 (default: 0.5)
+- `--top-p`: Nucleus sampling threshold (default: 0.95)
+- `--match-protein`: Ensure variants translate back to the input protein
+- `--deterministic`: Enable deterministic prediction (requires one sequence)
 - `--output`: FASTA output file (optional)
+- `--stats-output`: CSV statistics output file (optional)
+- `--config, -c`: JSON configuration file (optional)
 
 #### Batch Optimization
 
@@ -150,7 +156,7 @@ python scripts/batch_optimization.py \
 
 **Parameters:**
 - `--input, -i`: CSV file with protein_sequence and organism columns (required)
-- `--output, -o`: Results CSV file (default: batch_results.csv)
+- `--output, -o`: Results CSV file (default: `<input>_optimized.csv`)
 - `--organism`: Override organism for all sequences (optional)
 - `--max-sequences`: Limit processing for testing (optional)
 
@@ -158,7 +164,7 @@ python scripts/batch_optimization.py \
 
 ```bash
 python scripts/organism_comparison.py \
-  --protein "MSEKYIV" \
+  --input "MSEKYIV" \
   --organisms "Escherichia coli general,Homo sapiens,Saccharomyces cerevisiae" \
   --output comparison.csv
 ```
@@ -356,9 +362,9 @@ These tools return a job_id for tracking (> 10 minutes):
 **Using Script:**
 ```bash
 python scripts/single_sequence_optimization.py \
-  --protein "MSEKYIV" \
+  --input "MSEKYIV" \
   --organism "Escherichia coli general" \
-  --output results/single_example/
+  --output results/single_example.txt
 ```
 
 **Using MCP (in Claude Code):**
@@ -378,7 +384,7 @@ Use optimize_single_sequence with protein "MSEKYIV" and organism "Escherichia co
 **Using Script:**
 ```bash
 python scripts/multi_sequence_generation.py \
-  --protein "MSEKYIV" \
+  --input "MSEKYIV" \
   --num-sequences 10 \
   --temperature 0.7 \
   --output variants.fasta
@@ -422,7 +428,7 @@ Use optimize_batch_sequences with input_file @examples/data/sample_dataset.csv a
 **Using Script:**
 ```bash
 python scripts/organism_comparison.py \
-  --protein "MSEKYIV" \
+  --input "MSEKYIV" \
   --organisms "Escherichia coli general,Homo sapiens,Saccharomyces cerevisiae" \
   --output comparison.csv
 ```
@@ -600,7 +606,7 @@ Use get_job_log with job_id "<job_id>" and tail 100 to see detailed error inform
 ```bash
 # Reduce batch sizes or use CPU mode
 export CUDA_VISIBLE_DEVICES=""  # Force CPU mode
-python scripts/batch_optimization.py --max-sequences 10  # Smaller batches
+python scripts/batch_optimization.py --input examples/data/sample_dataset.csv --max-sequences 10  # Smaller batches
 ```
 
 ### Performance Issues
