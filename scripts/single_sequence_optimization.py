@@ -101,14 +101,13 @@ def run_single_sequence_optimization(
         elif key in ['attention_type']:
             config['model'][key] = value
 
-    # Use defaults if not provided
-    if not input_protein:
-        input_protein = config['defaults']['protein']
+    if not isinstance(input_protein, str) or not input_protein.strip():
+        raise ValueError("protein sequence is required and must not be blank")
+    input_protein = input_protein.strip()
+
+    # Use organism default only when the caller omitted it.
     if not organism:
         organism = config['defaults']['organism']
-
-    if not input_protein:
-        raise ValueError("Input protein sequence is required")
 
     # Setup device
     device_config = config['model']['device']

@@ -7,8 +7,11 @@ Provides both synchronous and asynchronous (submit) APIs for all tools.
 from fastmcp import FastMCP
 from pathlib import Path
 from typing import Optional, List, Union
+import contextlib
+import math
 import sys
 import os
+import threading
 
 # Setup paths
 SCRIPT_DIR = Path(__file__).parent.resolve()
@@ -33,6 +36,47 @@ except ImportError:
 
 # Create MCP server
 mcp = FastMCP("CodonTransformer")
+
+_SYNC_STDOUT_LOCK = threading.Lock()
+
+
+def _jsonable(value):
+    """Convert producer values into JSON-safe primitives."""
+    if value is None or isinstance(value, (str, int, bool)):
+        return value
+    if isinstance(value, float):
+        return None if math.isnan(value) or math.isinf(value) else value
+    if isinstance(value, Path):
+        return str(value)
+    if isinstance(value, dict):
+        return {str(key): _jsonable(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        return [_jsonable(item) for item in value]
+    if hasattr(value, "to_dict"):
+        try:
+            return _jsonable(value.to_dict(orient="records"))
+        except TypeError:
+            return _jsonable(value.to_dict())
+    if hasattr(value, "item"):
+        try:
+            return _jsonable(value.item())
+        except (TypeError, ValueError):
+            pass
+    return str(value)
+
+
+def _validate_protein(protein: str) -> str:
+    if not isinstance(protein, str) or not protein.strip():
+        raise ValueError("protein sequence is required and must not be blank")
+    return protein.strip()
+
+
+def _run_sync(function, **kwargs):
+    """Run synchronous producers without contaminating MCP stdout."""
+    with _SYNC_STDOUT_LOCK:
+        with contextlib.redirect_stdout(sys.stderr):
+            return function(**kwargs)
+
 
 # ==============================================================================
 # Job Management Tools (for async operations)
@@ -140,9 +184,11 @@ def optimize_single_sequence(
         optimize_single_sequence(protein="MSEKYIV", organism="Homo sapiens")
     """
     try:
+        protein = _validate_protein(protein)
         from single_sequence_optimization import run_single_sequence_optimization
 
-        result = run_single_sequence_optimization(
+        result = _run_sync(
+            run_single_sequence_optimization,
             input_protein=protein,
             organism=organism,
             deterministic=deterministic,
@@ -202,9 +248,11 @@ def generate_sequence_variants(
         generate_sequence_variants(protein="MSEKYIV", num_sequences=10, temperature=0.8)
     """
     try:
+        protein = _validate_protein(protein)
         from multi_sequence_generation import run_multi_sequence_generation
 
-        result = run_multi_sequence_generation(
+        result = _run_sync(
+            run_multi_sequence_generation,
             input_protein=protein,
             organism=organism,
             num_sequences=num_sequences,
@@ -216,11 +264,11 @@ def generate_sequence_variants(
 
         return {
             "status": "success",
-            "sequences": result['result']['sequences'],
-            "diversity_metrics": result['result']['diversity_metrics'],
-            "statistics": result['result']['statistics'],
-            "metadata": result['metadata'],
-            "output_files": result.get('output_files', {})
+            "sequences": _jsonable(result['result']['sequences']),
+            "diversity": _jsonable(result['result']['diversity']),
+            "statistics": _jsonable(result['result']['statistics']),
+            "metadata": _jsonable(result['metadata']),
+            "output_files": _jsonable(result.get('output_files', {}))
         }
 
     except FileNotFoundError as e:
@@ -274,7 +322,8 @@ def optimize_batch_sequences(
     try:
         from batch_optimization import run_batch_optimization
 
-        result = run_batch_optimization(
+        result = _run_sync(
+            run_batch_optimization,
             input_file=input_file,
             output_file=output_file,
             organism_override=organism_override,
@@ -285,10 +334,10 @@ def optimize_batch_sequences(
 
         return {
             "status": "success",
-            "results_df": result['result']['results'],  # Will be dict representation
-            "statistics": result['result']['statistics'],
-            "metadata": result['metadata'],
-            "output_file": result.get('output_file')
+            "results": _jsonable(result['result']['results_df']),
+            "statistics": _jsonable(result['result']['statistics']),
+            "metadata": _jsonable(result['metadata']),
+            "output_files": _jsonable(result.get('output_files', {}))
         }
 
     except FileNotFoundError as e:
@@ -339,9 +388,11 @@ def compare_organisms(
         compare_organisms(protein="MSEKYIV", organisms=["Escherichia coli general", "Homo sapiens"])
     """
     try:
+        protein = _validate_protein(protein)
         from organism_comparison import run_organism_comparison
 
-        result = run_organism_comparison(
+        result = _run_sync(
+            run_organism_comparison,
             input_protein=protein,
             organisms=organisms,
             output_file=output_file,
@@ -352,11 +403,13 @@ def compare_organisms(
 
         return {
             "status": "success",
-            "results_df": result['result']['comparison_results'],
-            "similarities": result['result']['similarities'],
-            "analysis": result['result'].get('analysis', {}),
-            "metadata": result['metadata'],
-            "output_files": result.get('output_files', {})
+            "results": _jsonable(result['result']['results_df']),
+            "similarities": _jsonable(result['result']['similarities']),
+            "statistics": _jsonable(result['result']['statistics']),
+            "failed_organisms": _jsonable(result['result']['failed_organisms']),
+            "successful_count": result['result']['successful_count'],
+            "metadata": _jsonable(result['metadata']),
+            "output_files": _jsonable(result.get('output_files', {}))
         }
 
     except FileNotFoundError as e:
@@ -408,6 +461,11 @@ def submit_sequence_variants(
     Example:
         submit_sequence_variants(protein="MSEKYIV", num_sequences=1000, temperature=0.8)
     """
+    try:
+        protein = _validate_protein(protein)
+    except ValueError as exc:
+        return {"status": "error", "error": str(exc)}
+
     script_path = str(SCRIPTS_DIR / "multi_sequence_generation.py")
 
     return job_manager.submit_job(
@@ -497,6 +555,11 @@ def submit_organism_comparison(
     Example:
         submit_organism_comparison(protein="MSEKYIV", organisms=["Escherichia coli general", "Homo sapiens", "Saccharomyces cerevisiae"])
     """
+    try:
+        protein = _validate_protein(protein)
+    except ValueError as exc:
+        return {"status": "error", "error": str(exc)}
+
     script_path = str(SCRIPTS_DIR / "organism_comparison.py")
 
     # Convert organism list to comma-separated string

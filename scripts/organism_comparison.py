@@ -168,14 +168,13 @@ def run_organism_comparison(
         elif key in ['attention_type']:
             config['model'][key] = value
 
-    # Use defaults if not provided
-    if not input_protein:
-        input_protein = config['defaults']['protein']
+    if not isinstance(input_protein, str) or not input_protein.strip():
+        raise ValueError("protein sequence is required and must not be blank")
+    input_protein = input_protein.strip()
+
+    # Use organism defaults only when omitted.
     if not organisms:
         organisms = config['comparison']['default_organisms']
-
-    if not input_protein:
-        raise ValueError("Input protein sequence is required")
     if not organisms:
         raise ValueError("At least one organism is required")
 

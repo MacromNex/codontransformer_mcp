@@ -127,16 +127,15 @@ def run_multi_sequence_generation(
         elif key in ['attention_type']:
             config['model'][key] = value
 
-    # Use defaults if not provided
-    if not input_protein:
-        input_protein = config['defaults']['protein']
+    if not isinstance(input_protein, str) or not input_protein.strip():
+        raise ValueError("protein sequence is required and must not be blank")
+    input_protein = input_protein.strip()
+
+    # Use organism and count defaults only when omitted.
     if not organism:
         organism = config['defaults']['organism']
     if num_sequences is None:
         num_sequences = config['generation']['num_sequences']
-
-    if not input_protein:
-        raise ValueError("Input protein sequence is required")
 
     # Setup device
     device_config = config['model']['device']
