@@ -5,6 +5,7 @@ import uuid
 import json
 import subprocess
 import threading
+import re
 from pathlib import Path
 from datetime import datetime
 from typing import Optional, Dict, Any
@@ -41,9 +42,17 @@ class JobManager:
     """Manages asynchronous job execution."""
 
     def __init__(self, jobs_dir: Path = None):
-        self.jobs_dir = jobs_dir or Path(__file__).parent.parent.parent / "jobs"
+        self.jobs_dir = (jobs_dir or Path(__file__).parent.parent.parent / "jobs").resolve()
         self.jobs_dir.mkdir(parents=True, exist_ok=True)
         self._running_jobs: Dict[str, subprocess.Popen] = {}
+
+    def _job_dir(self, job_id: str) -> Path:
+        if not isinstance(job_id, str) or not re.fullmatch(r"[0-9a-f]{8}", job_id):
+            raise ValueError("Invalid job ID")
+        job_dir = (self.jobs_dir / job_id).resolve()
+        if job_dir.parent != self.jobs_dir:
+            raise ValueError("Invalid job ID")
+        return job_dir
 
     def submit_job(
         self,
@@ -62,7 +71,7 @@ class JobManager:
             Dict with job_id and status
         """
         job_id = str(uuid.uuid4())[:8]
-        job_dir = self.jobs_dir / job_id
+        job_dir = self._job_dir(job_id)
         job_dir.mkdir(parents=True, exist_ok=True)
 
         # Save job metadata
@@ -162,6 +171,10 @@ class JobManager:
 
     def get_job_status(self, job_id: str) -> Dict[str, Any]:
         """Get status of a submitted job."""
+        try:
+            self._job_dir(job_id)
+        except ValueError as exc:
+            return {"status": "error", "error": str(exc)}
         metadata = self._load_metadata(job_id)
         if not metadata:
             return {"status": "error", "error": f"Job {job_id} not found"}
@@ -182,6 +195,10 @@ class JobManager:
 
     def get_job_result(self, job_id: str) -> Dict[str, Any]:
         """Get results of a completed job."""
+        try:
+            self._job_dir(job_id)
+        except ValueError as exc:
+            return {"status": "error", "error": str(exc)}
         metadata = self._load_metadata(job_id)
         if not metadata:
             return {"status": "error", "error": f"Job {job_id} not found"}
@@ -193,7 +210,7 @@ class JobManager:
             }
 
         # Load output - check for various output files
-        job_dir = self.jobs_dir / job_id
+        job_dir = self._job_dir(job_id)
         result_data = {}
 
         # Check for JSON output
@@ -222,7 +239,10 @@ class JobManager:
 
     def get_job_log(self, job_id: str, tail: int = 50) -> Dict[str, Any]:
         """Get log output from a job."""
-        job_dir = self.jobs_dir / job_id
+        try:
+            job_dir = self._job_dir(job_id)
+        except ValueError as exc:
+            return {"status": "error", "error": str(exc)}
         log_file = job_dir / "job.log"
 
         if not log_file.exists():
@@ -248,6 +268,10 @@ class JobManager:
 
     def cancel_job(self, job_id: str) -> Dict[str, Any]:
         """Cancel a running job."""
+        try:
+            self._job_dir(job_id)
+        except ValueError as exc:
+            return {"status": "error", "error": str(exc)}
         if job_id in self._running_jobs:
             try:
                 process = self._running_jobs[job_id]
@@ -309,7 +333,7 @@ class JobManager:
 
     def _save_metadata(self, job_id: str, metadata: Dict):
         """Save job metadata to disk."""
-        meta_file = self.jobs_dir / job_id / "metadata.json"
+        meta_file = self._job_dir(job_id) / "metadata.json"
         meta_file.parent.mkdir(parents=True, exist_ok=True)
         try:
             with open(meta_file, 'w') as f:
@@ -319,7 +343,10 @@ class JobManager:
 
     def _load_metadata(self, job_id: str) -> Optional[Dict]:
         """Load job metadata from disk."""
-        meta_file = self.jobs_dir / job_id / "metadata.json"
+        try:
+            meta_file = self._job_dir(job_id) / "metadata.json"
+        except ValueError:
+            return None
         if meta_file.exists():
             try:
                 with open(meta_file) as f:
