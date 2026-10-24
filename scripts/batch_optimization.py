@@ -71,6 +71,7 @@ from lib.codon_prediction import predict_dna_sequence_wrapper, load_model_and_to
 def run_batch_optimization(
     input_file: Union[str, Path],
     output_file: Optional[Union[str, Path]] = None,
+    summary_output_file: Optional[Union[str, Path]] = None,
     organism_override: Optional[str] = None,
     max_sequences: Optional[int] = None,
     config: Optional[Dict[str, Any]] = None,
@@ -82,6 +83,7 @@ def run_batch_optimization(
     Args:
         input_file: Path to CSV file with protein sequences
         output_file: Path to save results (CSV format)
+        summary_output_file: Optional path to save the summary text
         organism_override: Override organism for all sequences
         max_sequences: Maximum number of sequences to process
         config: Configuration dict (uses DEFAULT_CONFIG if not provided)
@@ -253,7 +255,13 @@ def run_batch_optimization(
 
             # Save summary if requested
             if config['output']['include_summary']:
-                summary_path = output_path.with_suffix('.txt').with_stem(output_path.stem + '_summary')
+                summary_path = (
+                    Path(summary_output_file)
+                    if summary_output_file
+                    else output_path.with_suffix('.txt').with_stem(
+                        output_path.stem + '_summary'
+                    )
+                )
                 summary_content = create_summary_content(
                     input_file, output_path, statistics, organism_distribution
                 )
@@ -325,6 +333,8 @@ def main():
                        help='Input CSV file with protein sequences')
     parser.add_argument('--output', '-o',
                        help='Output CSV file for results (auto-generated if not provided)')
+    parser.add_argument('--summary-output',
+                       help='Output text file for the summary (optional)')
     parser.add_argument('--organism',
                        help='Override organism for all sequences')
     parser.add_argument('--max-sequences', type=int,
@@ -368,6 +378,7 @@ def main():
         result = run_batch_optimization(
             input_file=args.input,
             output_file=args.output,
+            summary_output_file=args.summary_output,
             organism_override=args.organism,
             max_sequences=args.max_sequences,
             config=config,

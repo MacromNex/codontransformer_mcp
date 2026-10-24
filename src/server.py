@@ -8,6 +8,7 @@ from fastmcp import FastMCP
 from pathlib import Path
 from typing import Optional, List, Union
 import contextlib
+import json
 import math
 import sys
 import os
@@ -465,8 +466,23 @@ def submit_sequence_variants(
         protein = _validate_protein(protein)
     except ValueError as exc:
         return {"status": "error", "error": str(exc)}
+    if deterministic and num_sequences != 1:
+        return {
+            "status": "error",
+            "error": "deterministic variants require num_sequences=1",
+        }
 
     script_path = str(SCRIPTS_DIR / "multi_sequence_generation.py")
+    output_path = (
+        str(Path(output_dir) / "variants.fasta")
+        if output_dir
+        else "@JOB_DIR@/variants.fasta"
+    )
+    stats_output_path = (
+        str(Path(output_dir) / "stats.csv")
+        if output_dir
+        else "@JOB_DIR@/stats.csv"
+    )
 
     return job_manager.submit_job(
         script_path=script_path,
@@ -476,8 +492,8 @@ def submit_sequence_variants(
             "num-sequences": num_sequences,
             "temperature": temperature,
             "deterministic": deterministic,
-            "output": f"{output_dir}/variants.fasta" if output_dir else None,
-            "stats-output": f"{output_dir}/stats.csv" if output_dir else None
+            "output": output_path,
+            "stats-output": stats_output_path
         },
         job_name=job_name or f"variants_{num_sequences}_seqs"
     )
@@ -512,17 +528,25 @@ def submit_batch_optimization(
     """
     script_path = str(SCRIPTS_DIR / "batch_optimization.py")
 
-    # Determine output file name
+    input_path = Path(input_file).resolve()
     if output_dir:
-        output_file = f"{output_dir}/batch_results.csv"
+        output_file = str(Path(output_dir).resolve() / "batch_results.csv")
+        summary_file = str(Path(output_dir).resolve() / "batch_results_summary.txt")
     else:
-        output_file = input_file.replace('.csv', '_optimized.csv')
+        output_file = "@JOB_DIR@/batch_results.csv"
+        summary_file = "@JOB_DIR@/batch_results_summary.txt"
+    if output_file != "@JOB_DIR@/batch_results.csv" and Path(output_file).resolve() == input_path:
+        return {
+            "status": "error",
+            "error": "output file must not overwrite the input file",
+        }
 
     return job_manager.submit_job(
         script_path=script_path,
         args={
             "input": input_file,
             "output": output_file,
+            "summary-output": summary_file,
             "organism": organism_override,
             "max-sequences": max_sequences
         },
@@ -564,14 +588,20 @@ def submit_organism_comparison(
 
     # Convert organism list to comma-separated string
     organisms_str = ",".join(organisms) if organisms else None
+    output_path = (
+        str(Path(output_dir) / "comparison.csv")
+        if output_dir
+        else "@JOB_DIR@/comparison.csv"
+    )
+    plot_path = str(output_dir) if output_dir else "@JOB_DIR@"
 
     return job_manager.submit_job(
         script_path=script_path,
         args={
             "input": protein,
             "organisms": organisms_str,
-            "output": f"{output_dir}/comparison.csv" if output_dir else None,
-            "plot-dir": output_dir
+            "output": output_path,
+            "plot-dir": plot_path
         },
         job_name=job_name or f"organism_comparison"
     )
@@ -613,25 +643,36 @@ def submit_batch_variants(
     Example:
         submit_batch_variants(proteins=["MSEKYIV", "MALWMRLL"], num_sequences_per_protein=100)
     """
-    # For batch processing, we'll call the multi_sequence_generation script multiple times
-    # This could be optimized with a dedicated batch script, but using existing scripts for now
+    try:
+        cleaned_proteins = [_validate_protein(protein) for protein in proteins]
+    except (TypeError, ValueError) as exc:
+        return {"status": "error", "error": str(exc)}
+    if not cleaned_proteins:
+        return {"status": "error", "error": "proteins must not be empty"}
 
-    script_path = str(SCRIPTS_DIR / "multi_sequence_generation.py")
-
-    # Create a simple approach: process first protein, others can be added to job args
-    # For a real implementation, you'd want a dedicated batch script
+    script_path = str(SCRIPTS_DIR / "batch_variants.py")
+    output_path = (
+        str(Path(output_dir) / "batch_variants.fasta")
+        if output_dir
+        else "@JOB_DIR@/batch_variants.fasta"
+    )
+    stats_output_path = (
+        str(Path(output_dir) / "batch_stats.csv")
+        if output_dir
+        else "@JOB_DIR@/batch_stats.csv"
+    )
 
     return job_manager.submit_job(
         script_path=script_path,
         args={
-            "input": proteins[0],  # Process first protein
+            "proteins-json": json.dumps(cleaned_proteins),
             "organism": organism,
             "num-sequences": num_sequences_per_protein,
             "temperature": temperature,
-            "output": f"{output_dir}/batch_variants.fasta" if output_dir else None,
-            "stats-output": f"{output_dir}/batch_stats.csv" if output_dir else None
+            "output": output_path,
+            "stats-output": stats_output_path
         },
-        job_name=job_name or f"batch_variants_{len(proteins)}_proteins"
+        job_name=job_name or f"batch_variants_{len(cleaned_proteins)}_proteins"
     )
 
 

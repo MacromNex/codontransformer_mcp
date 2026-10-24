@@ -268,8 +268,12 @@ def main():
     parser.add_argument('--config', '-c', help='Config file (JSON)')
     parser.add_argument('--match-protein', action='store_true',
                        help='Ensure sequences translate back to input protein')
+    parser.add_argument('--deterministic', action='store_true',
+                       help='Use deterministic prediction (requires one sequence)')
 
     args = parser.parse_args()
+    if args.deterministic and args.num_sequences != 1:
+        parser.error("deterministic requires num_sequences=1")
 
     # Load config if provided
     config = None
@@ -284,6 +288,8 @@ def main():
         kwargs['top_p'] = args.top_p
     if args.match_protein:
         kwargs['match_protein'] = True
+    if args.deterministic:
+        kwargs['deterministic'] = True
 
     try:
         # Run generation

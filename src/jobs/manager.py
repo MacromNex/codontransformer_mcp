@@ -2,15 +2,18 @@
 """Job management for long-running tasks."""
 
 import uuid
+import hashlib
 import json
+import os
+import re
+import signal
 import subprocess
 import threading
-import re
+import time
 from pathlib import Path
 from datetime import datetime
 from typing import Optional, Dict, Any
 from enum import Enum
-import os
 import sys
 
 # Add script paths for imports
@@ -38,13 +41,66 @@ class JobStatus(Enum):
     CANCELLED = "cancelled"
 
 
+def _pid_alive(pid: int) -> bool:
+    try:
+        state = Path(f"/proc/{pid}/stat").read_text().split()[2]
+        if state == "Z":
+            return False
+    except (FileNotFoundError, IndexError, OSError):
+        pass
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+class RecoveredProcess:
+    """Handle for a job process that outlived its originating manager."""
+
+    def __init__(self, pid: int, process_group: int):
+        self.pid = pid
+        self.process_group = process_group
+
+    def poll(self):
+        return None if _pid_alive(self.pid) else 0
+
+    def terminate(self):
+        try:
+            os.killpg(self.process_group, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+
+    def kill(self):
+        try:
+            os.killpg(self.process_group, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+    def wait(self, timeout: float):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if self.poll() is not None:
+                return 0
+            time.sleep(0.05)
+        raise subprocess.TimeoutExpired(f"pid {self.pid}", timeout)
+
+
 class JobManager:
     """Manages asynchronous job execution."""
 
     def __init__(self, jobs_dir: Path = None):
-        self.jobs_dir = (jobs_dir or Path(__file__).parent.parent.parent / "jobs").resolve()
+        configured_dir = jobs_dir or os.environ.get("CODONTRANSFORMER_JOBS_DIR")
+        self.jobs_dir = (
+            Path(configured_dir)
+            if configured_dir
+            else Path(__file__).parent.parent.parent / "jobs"
+        ).resolve()
         self.jobs_dir.mkdir(parents=True, exist_ok=True)
-        self._running_jobs: Dict[str, subprocess.Popen] = {}
+        self._running_jobs: Dict[str, subprocess.Popen | RecoveredProcess] = {}
+        self._reconcile_jobs()
 
     def _job_dir(self, job_id: str) -> Path:
         if not isinstance(job_id, str) or not re.fullmatch(r"[0-9a-f]{8}", job_id):
@@ -53,6 +109,149 @@ class JobManager:
         if job_dir.parent != self.jobs_dir:
             raise ValueError("Invalid job ID")
         return job_dir
+
+    @staticmethod
+    def _pid_alive(pid: int) -> bool:
+        return _pid_alive(pid)
+
+    def _reconcile_jobs(self):
+        for job_dir in self.jobs_dir.iterdir():
+            if not job_dir.is_dir():
+                continue
+            job_id = job_dir.name
+            try:
+                self._job_dir(job_id)
+            except ValueError:
+                continue
+            metadata = self._load_metadata(job_id)
+            if not metadata or metadata.get("status") not in {
+                JobStatus.PENDING.value,
+                JobStatus.RUNNING.value,
+            }:
+                continue
+            pid = metadata.get("pid")
+            process_group = metadata.get("process_group", pid)
+            if isinstance(pid, int) and self._pid_alive(pid):
+                self._running_jobs[job_id] = RecoveredProcess(pid, process_group)
+                continue
+            metadata["status"] = JobStatus.FAILED.value
+            metadata["error"] = "Process interrupted before manager restart"
+            metadata["completed_at"] = datetime.now().isoformat()
+            self._save_metadata(job_id, metadata)
+            self._write_artifact_manifest(job_id, metadata)
+
+    def _refresh_recovered(self, job_id: str):
+        process = self._running_jobs.get(job_id)
+        if not isinstance(process, RecoveredProcess) or process.poll() is None:
+            return
+        metadata = self._load_metadata(job_id)
+        if metadata and metadata.get("status") == JobStatus.RUNNING.value:
+            artifacts = self._collect_artifacts(job_id, metadata.get("args", {}))
+            metadata["status"] = (
+                JobStatus.COMPLETED.value if artifacts else JobStatus.FAILED.value
+            )
+            if not artifacts:
+                metadata["error"] = (
+                    "Process exited after manager restart without output artifacts"
+                )
+            metadata["completed_at"] = datetime.now().isoformat()
+            self._save_metadata(job_id, metadata)
+            self._write_artifact_manifest(job_id, metadata, artifacts)
+        self._running_jobs.pop(job_id, None)
+
+    @staticmethod
+    def _resolve_job_args(job_dir: Path, args: Dict[str, Any]) -> Dict[str, Any]:
+        resolved = {}
+        for key, value in args.items():
+            if value is None:
+                continue
+            if isinstance(value, str):
+                value = value.replace("@JOB_DIR@", str(job_dir))
+            resolved[key] = value
+        return resolved
+
+    def _collect_artifacts(
+        self, job_id: str, args: Dict[str, Any]
+    ) -> list[Dict[str, Any]]:
+        artifact_args = {
+            "output",
+            "output_file",
+            "stats-output",
+            "stats_output_file",
+            "summary-output",
+            "plot-dir",
+        }
+        job_dir = self._job_dir(job_id)
+        ignored = {
+            (job_dir / "metadata.json").resolve(),
+            (job_dir / "job.log").resolve(),
+            (job_dir / "artifact-manifest.json").resolve(),
+        }
+        seen: set[Path] = set()
+        artifacts = []
+        for key, value in args.items():
+            if key not in artifact_args or not isinstance(value, str) or not value:
+                continue
+            path = Path(value)
+            candidates = []
+            if path.is_file():
+                candidates = [path]
+            elif path.is_dir():
+                candidates = [item for item in path.rglob("*") if item.is_file()]
+            for candidate in candidates:
+                resolved = candidate.resolve()
+                if resolved in seen or resolved in ignored:
+                    continue
+                seen.add(resolved)
+                artifacts.append(
+                    {
+                        "arg": key,
+                        "path": str(resolved),
+                        "size": resolved.stat().st_size,
+                        "sha256": self._sha256(resolved),
+                    }
+                )
+        return sorted(artifacts, key=lambda item: item["path"])
+
+    @staticmethod
+    def _sha256(path: Path) -> str:
+        digest = hashlib.sha256()
+        with path.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+
+    def _write_artifact_manifest(
+        self,
+        job_id: str,
+        metadata: Dict[str, Any],
+        artifacts: Optional[list[Dict[str, Any]]] = None,
+    ):
+        job_dir = self._job_dir(job_id)
+        manifest = {
+            "job_id": job_id,
+            "job_name": metadata.get("job_name"),
+            "status": metadata.get("status"),
+            "script": metadata.get("script"),
+            "submitted_at": metadata.get("submitted_at"),
+            "started_at": metadata.get("started_at"),
+            "completed_at": metadata.get("completed_at"),
+            "returncode": metadata.get("returncode"),
+            "error": metadata.get("error"),
+            "artifacts": (
+                artifacts
+                if artifacts is not None
+                else self._collect_artifacts(job_id, metadata.get("args", {}))
+            ),
+        }
+        manifest_path = job_dir / "artifact-manifest.json"
+        temporary = manifest_path.with_suffix(".json.tmp")
+        temporary.write_text(
+            json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+        temporary.replace(manifest_path)
+        return manifest
 
     def submit_job(
         self,
@@ -73,6 +272,7 @@ class JobManager:
         job_id = str(uuid.uuid4())[:8]
         job_dir = self._job_dir(job_id)
         job_dir.mkdir(parents=True, exist_ok=True)
+        args = self._resolve_job_args(job_dir, args)
 
         # Save job metadata
         metadata = {
@@ -142,12 +342,17 @@ class JobManager:
                         stdout=log,
                         stderr=subprocess.STDOUT,
                         cwd=str(MCP_ROOT),
-                        env=dict(os.environ, PYTHONPATH=str(SCRIPTS_DIR))
+                        env=dict(os.environ, PYTHONPATH=str(SCRIPTS_DIR)),
+                        start_new_session=True,
                     )
                     self._running_jobs[job_id] = process
+                    metadata["pid"] = process.pid
+                    metadata["process_group"] = os.getpgid(process.pid)
+                    self._save_metadata(job_id, metadata)
                     process.wait()
 
                 # Update status
+                metadata["returncode"] = process.returncode
                 if process.returncode == 0:
                     metadata["status"] = JobStatus.COMPLETED.value
                     logger.info(f"Job {job_id} completed successfully")
@@ -162,8 +367,13 @@ class JobManager:
                 logger.error(f"Job {job_id} failed: {e}")
 
             finally:
-                metadata["completed_at"] = datetime.now().isoformat()
-                self._save_metadata(job_id, metadata)
+                latest = self._load_metadata(job_id)
+                if latest and latest.get("status") == JobStatus.CANCELLED.value:
+                    metadata = latest
+                else:
+                    metadata["completed_at"] = datetime.now().isoformat()
+                    self._save_metadata(job_id, metadata)
+                    self._write_artifact_manifest(job_id, metadata)
                 self._running_jobs.pop(job_id, None)
 
         thread = threading.Thread(target=run_job, daemon=True)
@@ -175,6 +385,7 @@ class JobManager:
             self._job_dir(job_id)
         except ValueError as exc:
             return {"status": "error", "error": str(exc)}
+        self._refresh_recovered(job_id)
         metadata = self._load_metadata(job_id)
         if not metadata:
             return {"status": "error", "error": f"Job {job_id} not found"}
@@ -199,6 +410,7 @@ class JobManager:
             self._job_dir(job_id)
         except ValueError as exc:
             return {"status": "error", "error": str(exc)}
+        self._refresh_recovered(job_id)
         metadata = self._load_metadata(job_id)
         if not metadata:
             return {"status": "error", "error": f"Job {job_id} not found"}
@@ -209,8 +421,26 @@ class JobManager:
                 "error": f"Job not completed. Current status: {metadata['status']}"
             }
 
-        # Load output - check for various output files
         job_dir = self._job_dir(job_id)
+        manifest_path = job_dir / "artifact-manifest.json"
+        if manifest_path.exists():
+            try:
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            except json.JSONDecodeError:
+                manifest = None
+            if manifest and manifest.get("artifacts"):
+                return {
+                    "status": "success",
+                    "result": manifest,
+                    "job_id": job_id,
+                }
+            return {
+                "status": "error",
+                "error": "No artifacts produced",
+                "job_id": job_id,
+            }
+
+        # Backward-compatible fallback for jobs created before manifests.
         result_data = {}
 
         # Check for JSON output
@@ -288,6 +518,8 @@ class JobManager:
                     metadata["status"] = JobStatus.CANCELLED.value
                     metadata["completed_at"] = datetime.now().isoformat()
                     self._save_metadata(job_id, metadata)
+                    self._write_artifact_manifest(job_id, metadata)
+                self._running_jobs.pop(job_id, None)
 
                 return {"status": "success", "message": f"Job {job_id} cancelled"}
             except Exception as e:
@@ -301,6 +533,7 @@ class JobManager:
                 metadata["status"] = JobStatus.CANCELLED.value
                 metadata["completed_at"] = datetime.now().isoformat()
                 self._save_metadata(job_id, metadata)
+                self._write_artifact_manifest(job_id, metadata)
                 return {"status": "success", "message": f"Job {job_id} cancelled"}
             else:
                 return {"status": "error", "error": f"Job {job_id} cannot be cancelled (status: {current_status})"}
