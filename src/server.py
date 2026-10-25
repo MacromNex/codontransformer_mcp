@@ -711,10 +711,13 @@ def validate_protein_sequence(sequence: str) -> dict:
             residue_count = len(normalized_sequence)
             if normalized_sequence.endswith(("*", "_")):
                 residue_count -= 1
+                sequence_body = normalized_sequence[:-1]
+            else:
+                sequence_body = normalized_sequence
 
             # Check for valid amino acid characters
             valid_aa = set("ACDEFGHIKLMNPQRSTVWY")
-            invalid_chars = set(normalized_sequence) - valid_aa
+            invalid_chars = set(sequence_body) - valid_aa
             if invalid_chars:
                 issues.append(f"Invalid amino acid characters: {sorted(invalid_chars)}")
 

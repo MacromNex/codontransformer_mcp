@@ -327,6 +327,29 @@ def test_mcp_validation_tool_normalizes_wrapped_2045(server_module):
     assert payload["issues"] == []
 
 
+@pytest.mark.parametrize("stop", ["*", "_"])
+def test_mcp_validation_tool_accepts_one_terminal_stop_at_limit(
+    server_module,
+    stop,
+):
+    server, _ = server_module
+
+    payload = server.validate_protein_sequence.fn(sequence="M" * 2045 + stop)
+
+    assert payload["status"] == "valid"
+    assert payload["length"] == 2045
+    assert payload["issues"] == []
+
+
+def test_mcp_validation_tool_rejects_internal_stop(server_module):
+    server, _ = server_module
+
+    payload = server.validate_protein_sequence.fn(sequence="M" * 2044 + "*M")
+
+    assert payload["status"] == "invalid"
+    assert any("Invalid amino acid" in issue for issue in payload["issues"])
+
+
 @pytest.mark.parametrize(
     ("module_name", "function_name", "arguments"),
     [
@@ -507,4 +530,3 @@ def test_async_batch_optimization_job_fails_for_all_over_limit(
     assert manager.get_job_result(submitted["job_id"])["status"] == "error"
     assert not output_file.exists()
     assert not (tmp_path / "model-provenance.json").exists()
-

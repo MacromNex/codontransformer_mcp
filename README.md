@@ -675,7 +675,7 @@ du -sh ~/.cache/huggingface/
 ### Common Error Messages
 
 1. **"Invalid protein sequence"**: Use the standard amino acid letters
-   `ACDEFGHIKLMNPQRSTVWY` without ambiguous or stop symbols.
+   `ACDEFGHIKLMNPQRSTVWY`; one terminal `*` or `_` stop symbol is accepted.
 2. **"protein sequence exceeds the maximum supported length"**: Split the
    input into sequences of at most 2045 amino acids; inputs are not truncated.
 3. **"Organism not supported"**: Use `get_supported_organisms` to see available options
