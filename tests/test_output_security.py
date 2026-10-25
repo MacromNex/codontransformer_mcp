@@ -131,6 +131,24 @@ def test_save_text_rejects_nested_symlink_component(tmp_path):
     assert not (victim_subdir / "output.txt").exists()
 
 
+def test_save_text_rejects_parent_traversal_component(tmp_path):
+    save_text = require_io("save_text")
+    anchor = tmp_path / "anchor"
+    victim = anchor / "victim"
+    destination = anchor / "destination"
+    victim.mkdir(parents=True)
+    destination.mkdir()
+    base = tmp_path / "base"
+    base.mkdir()
+    (base / "link").symlink_to(victim, target_is_directory=True)
+    ambiguous = base / "link" / ".." / "destination" / "output.txt"
+
+    with pytest.raises(ValueError, match="parent traversal"):
+        save_text("NEW CONTENT\n", ambiguous)
+
+    assert not (destination / "output.txt").exists()
+
+
 def test_save_text_atomically_replaces_regular_file(tmp_path):
     save_text = require_io("save_text")
     output = tmp_path / "output.txt"
@@ -352,6 +370,31 @@ def test_submit_batch_optimization_rejects_symlink_output_directory(
 
     assert payload["status"] == "error"
     assert "symlink" in payload["error"].lower()
+    assert calls == []
+    assert not (real_output / "batch_results.csv").exists()
+
+
+def test_submit_batch_optimization_rejects_parent_traversal(
+    server_module,
+    tmp_path,
+):
+    server, calls = server_module
+    input_file = tmp_path / "input.csv"
+    real_output = tmp_path / "real-output"
+    base = tmp_path / "base"
+    real_output.mkdir()
+    base.mkdir()
+    (base / "link").symlink_to(real_output, target_is_directory=True)
+    ambiguous_output = base / "link" / ".." / "real-output"
+    write_batch_input(input_file)
+
+    payload = server.submit_batch_optimization.fn(
+        input_file=str(input_file),
+        output_dir=str(ambiguous_output),
+    )
+
+    assert payload["status"] == "error"
+    assert "parent traversal" in payload["error"].lower()
     assert calls == []
     assert not (real_output / "batch_results.csv").exists()
 

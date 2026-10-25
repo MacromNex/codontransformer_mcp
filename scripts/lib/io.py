@@ -30,6 +30,10 @@ def escape_csv_cell(value: Any) -> Any:
 
 
 def _open_parent_dir(path: Path) -> int:
+    if any(part == ".." for part in path.parent.parts):
+        raise UnsafeOutputPath(
+            f"Refusing parent traversal in output path: {path}"
+        )
     absolute_parent = Path(os.path.abspath(path.parent))
     if not absolute_parent.is_absolute():
         raise UnsafeOutputPath(
@@ -72,6 +76,10 @@ def validate_no_symlink_components(
     include_leaf: bool = False,
 ) -> None:
     """Reject symlinks in existing path components without creating anything."""
+    if any(part == ".." for part in Path(file_path).parts):
+        raise UnsafeOutputPath(
+            f"Refusing parent traversal in output path: {file_path}"
+        )
     absolute = Path(os.path.abspath(file_path))
     parts = absolute.parts[1:]
     if not include_leaf:
