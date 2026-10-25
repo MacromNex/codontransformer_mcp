@@ -17,6 +17,10 @@ inputs are rejected before model loading and are never silently truncated.
 The examples delegate inference to `predict_dna_sequence_wrapper()` so they
 share the same validation and model-provenance behavior as the MCP server.
 
+Example outputs use atomic replacement. Symlink output paths or symlink parent
+directories are rejected. CSV output escapes formula-leading string cells with
+an apostrophe to prevent spreadsheet formula execution.
+
 ## Use Cases
 
 ### 1. Single Sequence Optimization

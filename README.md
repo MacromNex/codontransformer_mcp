@@ -129,6 +129,14 @@ For CSV batch processing, invalid rows are omitted from results and counted as
 failed; if no valid rows remain, the command exits nonzero and writes no
 result file. The `validate_protein_sequence` MCP tool reports the same limit.
 
+### Output Safety
+
+Runtime outputs are written through exclusive temporary files and atomic
+replacement. Existing symlink output paths and symlink parent directories are
+rejected so a result cannot overwrite an unrelated target. CSV writers prefix
+formula-leading string cells (`=`, `+`, `-`, `@` after optional whitespace)
+with an apostrophe to prevent spreadsheet formula execution.
+
 ### Available Scripts
 
 | Script | Description | Example |

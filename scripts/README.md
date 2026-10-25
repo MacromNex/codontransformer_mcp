@@ -222,6 +222,10 @@ All scripts include comprehensive error handling:
 - **Model Errors**: GPU/CPU device management
 - **Data Errors**: Validation of protein sequences and parameters
 
+All file outputs use atomic replacement. Symlink output paths and symlink
+parent directories are rejected. CSV writers escape formula-leading string
+cells with an apostrophe to prevent spreadsheet formula execution.
+
 ## Output Formats
 
 ### Single Sequence
