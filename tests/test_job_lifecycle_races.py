@@ -30,6 +30,7 @@ parser.add_argument("--started-marker", required=True)
 parser.add_argument("--spawn-child", action="store_true")
 parser.add_argument("--child-marker")
 parser.add_argument("--ignore-term-child", action="store_true")
+parser.add_argument("--exit-after-spawn", action="store_true")
 args = parser.parse_args()
 Path(args.started_marker).write_text("started\n", encoding="utf-8")
 if args.spawn_child:
@@ -42,7 +43,8 @@ if args.spawn_child:
         )
     child = subprocess.Popen([sys.executable, "-c", child_code])
     Path(args.child_marker).write_text(str(child.pid), encoding="utf-8")
-time.sleep(args.sleep)
+if not args.exit_after_spawn:
+    time.sleep(args.sleep)
 Path(args.output).write_text(json.dumps({"status": "ok"}), encoding="utf-8")
 """
 
@@ -292,7 +294,7 @@ def test_recovery_honors_cancel_request_for_dead_process(tmp_path):
     assert (job_dir / "artifact-manifest.json").is_file()
 
 
-def test_recovery_terminates_live_group_after_leader_exit(tmp_path):
+def test_recovery_refuses_unverified_group_after_leader_exit(tmp_path):
     child_marker = tmp_path / "child.pid"
     leader_code = (
         "import subprocess, sys, time; "
@@ -338,8 +340,10 @@ def test_recovery_terminates_live_group_after_leader_exit(tmp_path):
 
         recovered = JobManager(jobs_dir=tmp_path / "jobs")
 
-        assert recovered.get_job_status(job_id)["status"] == "cancelled"
-        assert wait_dead(child_pid)
+        status = recovered.get_job_status(job_id)
+        assert status["status"] == "failed"
+        assert "unverified descendants" in status["error"].lower()
+        assert pid_alive(child_pid)
     finally:
         if pid_alive(child_pid):
             try:
@@ -392,6 +396,56 @@ def test_recovery_refuses_pid_identity_mismatch(tmp_path):
         except ProcessLookupError:
             pass
         process.wait(timeout=5)
+
+
+def test_recovery_refuses_pid_group_mismatch(tmp_path):
+    leader = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"],
+        start_new_session=True,
+    )
+    other_group = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"],
+        start_new_session=True,
+    )
+    try:
+        job_id = "abcdef12"
+        job_dir = tmp_path / "jobs" / job_id
+        job_dir.mkdir(parents=True)
+        (job_dir / "metadata.json").write_text(
+            json.dumps(
+                {
+                    "job_id": job_id,
+                    "job_name": "wrong-group",
+                    "script": "/does/not/exist.py",
+                    "args": {},
+                    "status": "running",
+                    "cancel_requested": False,
+                    "pid": leader.pid,
+                    "process_group": os.getpgid(other_group.pid),
+                    "pid_start_ticks": _process_start_ticks(leader.pid),
+                    "submitted_at": "2026-01-01T00:00:00",
+                    "started_at": "2026-01-01T00:00:01",
+                    "completed_at": None,
+                    "error": None,
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        recovered = JobManager(jobs_dir=tmp_path / "jobs")
+
+        status = recovered.get_job_status(job_id)
+        assert status["status"] == "failed"
+        assert "identity mismatch" in status["error"].lower()
+        assert pid_alive(leader.pid)
+        assert pid_alive(other_group.pid)
+    finally:
+        for process in (leader, other_group):
+            try:
+                os.killpg(os.getpgid(process.pid), 9)
+            except ProcessLookupError:
+                pass
+            process.wait(timeout=5)
 
 
 def test_recovery_does_not_signal_legacy_job_without_identity(tmp_path):
@@ -455,3 +509,50 @@ def test_cancel_escalates_to_sigkill_for_ignored_sigterm(manager):
 
     assert cancelled["status"] == "success"
     assert wait_dead(child_pid, timeout=5)
+
+
+def test_native_completion_reaps_descendants_before_publishing(manager):
+    submitted = manager.submit_job(
+        manager._test_worker,
+        {
+            **args_for(manager, sleep=10, child=True),
+            "exit-after-spawn": True,
+        },
+        job_name="native-child-completion",
+    )
+    child_marker = manager._job_dir(submitted["job_id"]) / "child.pid"
+    assert wait_file(child_marker)
+    child_pid = int(child_marker.read_text(encoding="utf-8"))
+
+    terminal = wait_terminal(manager, submitted["job_id"])
+
+    assert terminal["status"] == "completed"
+    assert wait_dead(child_pid)
+
+
+def test_process_group_liveness_handles_spaces_in_comm(tmp_path):
+    from jobs.manager import _process_group_alive
+
+    ready = tmp_path / "ready"
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import ctypes, time; from pathlib import Path; "
+                "ctypes.CDLL(None).prctl(15, b'worker proc', 0, 0, 0); "
+                f"Path({str(ready)!r}).write_text('ready'); "
+                "time.sleep(30)"
+            ),
+        ],
+        start_new_session=True,
+    )
+    try:
+        assert wait_file(ready)
+        assert _process_group_alive(os.getpgid(process.pid))
+    finally:
+        try:
+            os.killpg(os.getpgid(process.pid), 9)
+        except ProcessLookupError:
+            pass
+        process.wait(timeout=5)

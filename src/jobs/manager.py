@@ -51,7 +51,8 @@ TERMINAL_STATUSES = {
 
 def _pid_alive(pid: int) -> bool:
     try:
-        state = Path(f"/proc/{pid}/stat").read_text().split()[2]
+        raw = Path(f"/proc/{pid}/stat").read_text()
+        state = raw.rsplit(")", 1)[1].split()[0]
         if state == "Z":
             return False
     except (FileNotFoundError, IndexError, OSError):
@@ -83,8 +84,13 @@ def _process_group_alive(process_group: int) -> bool:
             if not entry.name.isdigit():
                 continue
             try:
-                fields = (entry / "stat").read_text().split()
-                if len(fields) > 4 and fields[2] != "Z" and int(fields[4]) == process_group:
+                raw = (entry / "stat").read_text()
+                fields = raw.rsplit(")", 1)[1].split()
+                if (
+                    len(fields) > 2
+                    and fields[0] != "Z"
+                    and int(fields[2]) == process_group
+                ):
                     return True
             except (FileNotFoundError, IndexError, OSError, ValueError):
                 continue
@@ -216,13 +222,21 @@ class JobManager:
                             "verified process identity"
                         )
                         self._publish_terminal_locked(job_id, metadata, [])
-                    elif leader_alive or group_alive:
+                    elif leader_alive:
                         recovered = RecoveredProcess(
                             pid,
                             process_group,
                             identity_verified=False,
                         )
                         self._running_jobs[job_id] = recovered
+                    elif group_alive:
+                        metadata["status"] = JobStatus.FAILED.value
+                        metadata["error"] = (
+                            "Recovered legacy job leader exited while its "
+                            "process group remains; refusing to signal "
+                            "unverified descendants"
+                        )
+                        self._publish_terminal_locked(job_id, metadata, [])
                     elif metadata.get("cancel_requested"):
                         metadata["status"] = JobStatus.CANCELLED.value
                         self._publish_terminal_locked(job_id, metadata, [])
@@ -239,7 +253,16 @@ class JobManager:
                     if isinstance(pid, int) and leader_alive
                     else None
                 )
-                if leader_alive and actual_start != pid_start_ticks:
+                actual_group = None
+                if isinstance(pid, int) and leader_alive:
+                    try:
+                        actual_group = os.getpgid(pid)
+                    except ProcessLookupError:
+                        actual_group = None
+                if leader_alive and (
+                    actual_start != pid_start_ticks
+                    or actual_group != process_group
+                ):
                     metadata["status"] = JobStatus.FAILED.value
                     metadata["error"] = (
                         "Process identity mismatch during job recovery"
@@ -247,7 +270,7 @@ class JobManager:
                     self._publish_terminal_locked(job_id, metadata, [])
                     continue
 
-                if leader_alive or group_alive:
+                if leader_alive:
                     recovered = RecoveredProcess(
                         pid,
                         process_group,
@@ -271,6 +294,15 @@ class JobManager:
                         self._publish_terminal_locked(job_id, metadata, [])
                     else:
                         self._running_jobs[job_id] = recovered
+                    continue
+
+                if group_alive:
+                    metadata["status"] = JobStatus.FAILED.value
+                    metadata["error"] = (
+                        "Recovered job leader exited while its process group "
+                        "remains; refusing to signal unverified descendants"
+                    )
+                    self._publish_terminal_locked(job_id, metadata, [])
                     continue
 
                 if metadata.get("cancel_requested"):
@@ -723,12 +755,29 @@ class JobManager:
 
                 process.wait()
 
+                process_group = metadata.get("process_group")
+                group_cleaned = True
+                if (
+                    isinstance(process_group, int)
+                    and _process_group_alive(process_group)
+                ):
+                    group_cleaned = self._terminate_process_group(
+                        process,
+                        process_group,
+                    )
+
                 with self._job_lock(job_id):
                     latest = self._load_metadata(job_id) or metadata
                     if latest.get("status") in TERMINAL_STATUSES:
                         return
                     latest["returncode"] = process.returncode
-                    if latest.get("cancel_requested"):
+                    if not group_cleaned:
+                        latest["status"] = JobStatus.FAILED.value
+                        latest["error"] = (
+                            "Process group remained alive after job exit"
+                        )
+                        self._publish_terminal_locked(job_id, latest, [])
+                    elif latest.get("cancel_requested"):
                         latest["status"] = JobStatus.CANCELLED.value
                         latest["error"] = None
                         self._publish_terminal_locked(job_id, latest, [])
@@ -980,9 +1029,27 @@ class JobManager:
                             "without verified process identity"
                         ),
                     }
-            elif (
-                isinstance(expected_start, int)
-                and _process_start_ticks(process.pid) != expected_start
+                if not _pid_alive(process.pid):
+                    return {
+                        "status": "error",
+                        "error": (
+                            "Refusing to signal a recovered process group "
+                            "after its verified leader exited"
+                        ),
+                    }
+            leader_alive = _pid_alive(process.pid)
+            actual_group = None
+            if leader_alive:
+                try:
+                    actual_group = os.getpgid(process.pid)
+                except ProcessLookupError:
+                    leader_alive = False
+            if leader_alive and (
+                (
+                    isinstance(expected_start, int)
+                    and _process_start_ticks(process.pid) != expected_start
+                )
+                or actual_group != process_group
             ):
                 return {
                     "status": "error",
