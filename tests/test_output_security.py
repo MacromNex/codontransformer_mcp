@@ -164,6 +164,18 @@ def test_save_dataframe_csv_escapes_without_mutating_dataframe(tmp_path):
     assert written.loc[0, "negative_number"] == -1.5
 
 
+def test_save_dataframe_csv_escapes_formula_column_names(tmp_path):
+    save_dataframe_csv = require_io("save_dataframe_csv")
+    output = tmp_path / "formula-header.csv"
+    rows = pd.DataFrame({"=1+1": ["value"], "safe": ["ok"]})
+
+    save_dataframe_csv(rows, output)
+
+    header = output.read_text(encoding="utf-8").splitlines()[0]
+    assert header.startswith("'=1+1,")
+    assert list(rows.columns) == ["=1+1", "safe"]
+
+
 def test_save_csv_rows_escapes_user_metadata(tmp_path):
     save_csv_rows = require_io("save_csv_rows")
     output = tmp_path / "stats.csv"
@@ -177,6 +189,16 @@ def test_save_csv_rows_escapes_user_metadata(tmp_path):
     with output.open(newline="", encoding="utf-8") as handle:
         row = next(csv.DictReader(handle))
     assert row == {"sequence_id": "'=1+1", "note": "'+SUM(1,1)", "gc": "50.0"}
+
+
+def test_save_csv_rows_escapes_formula_fieldnames(tmp_path):
+    save_csv_rows = require_io("save_csv_rows")
+    output = tmp_path / "formula-header.csv"
+
+    save_csv_rows([{"=1+1": "value"}], ["=1+1"], output)
+
+    header = output.read_text(encoding="utf-8").splitlines()[0]
+    assert header == "'=1+1"
 
 
 def test_batch_output_symlink_is_rejected_without_target_overwrite(

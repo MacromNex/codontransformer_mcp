@@ -141,6 +141,9 @@ def save_dataframe_csv(
 ) -> None:
     """Write a DataFrame as CSV with formula escaping and atomic replacement."""
     safe_rows = dataframe.copy()
+    safe_rows.columns = [
+        escape_csv_cell(column) for column in safe_rows.columns
+    ]
     for column in safe_rows.columns:
         safe_rows[column] = safe_rows[column].map(escape_csv_cell)
     try:
@@ -158,14 +161,13 @@ def save_csv_rows(
     """Write dictionary rows as CSV with formula escaping."""
     try:
         with atomic_output(file_path, "w", newline="") as handle:
-            writer = csv.DictWriter(handle, fieldnames=list(fieldnames))
-            writer.writeheader()
+            writer = csv.writer(handle)
+            writer.writerow(
+                [escape_csv_cell(field) for field in fieldnames]
+            )
             for row in rows:
                 writer.writerow(
-                    {
-                        key: escape_csv_cell(row.get(key, ""))
-                        for key in fieldnames
-                    }
+                    [escape_csv_cell(row.get(key, "")) for key in fieldnames]
                 )
     except Exception as e:
         raise ValueError(f"Error saving CSV file {file_path}: {e}") from e
