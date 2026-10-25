@@ -15,6 +15,10 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, Iterator, Sequence, Union
 
 
+class UnsafeOutputPath(ValueError):
+    """Raised when an output path crosses a symlink or unsafe file type."""
+
+
 def escape_csv_cell(value: Any) -> Any:
     """Prefix spreadsheet formulas so CSV readers do not execute them."""
     if not isinstance(value, str):
@@ -26,21 +30,70 @@ def escape_csv_cell(value: Any) -> Any:
 
 
 def _open_parent_dir(path: Path) -> int:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    absolute_parent = Path(os.path.abspath(path.parent))
+    if not absolute_parent.is_absolute():
+        raise UnsafeOutputPath(
+            f"Output parent must be absolute after normalization: {path.parent}"
+        )
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_DIRECTORY", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+    )
+    current_fd = os.open(absolute_parent.anchor or os.sep, flags)
     try:
-        return os.open(path.parent, flags)
+        for part in absolute_parent.parts[1:]:
+            try:
+                next_fd = os.open(part, flags, dir_fd=current_fd)
+            except FileNotFoundError:
+                os.mkdir(part, 0o777, dir_fd=current_fd)
+                next_fd = os.open(part, flags, dir_fd=current_fd)
+            except OSError as exc:
+                raise UnsafeOutputPath(
+                    "Refusing symlink or non-directory output path component: "
+                    f"{absolute_parent}: {exc}"
+                ) from exc
+            os.close(current_fd)
+            current_fd = next_fd
+        return current_fd
     except OSError as exc:
-        raise ValueError(
-            f"Refusing symlink or non-directory output parent: {path.parent}: {exc}"
+        os.close(current_fd)
+        raise UnsafeOutputPath(
+            f"Refusing unsafe output parent: {path.parent}: {exc}"
         ) from exc
+    except Exception:
+        os.close(current_fd)
+        raise
+
+
+def validate_no_symlink_components(
+    file_path: Union[str, Path],
+    *,
+    include_leaf: bool = False,
+) -> None:
+    """Reject symlinks in existing path components without creating anything."""
+    absolute = Path(os.path.abspath(file_path))
+    parts = absolute.parts[1:]
+    if not include_leaf:
+        parts = parts[:-1]
+    current = Path(absolute.anchor or os.sep)
+    for part in parts:
+        current /= part
+        try:
+            component_stat = current.lstat()
+        except FileNotFoundError:
+            return
+        if stat.S_ISLNK(component_stat.st_mode):
+            raise UnsafeOutputPath(
+                f"Refusing symlink output path component: {current}"
+            )
 
 
 def validate_output_path(file_path: Union[str, Path]) -> Path:
     """Reject symlink and non-regular output targets before multi-file writes."""
     path = Path(file_path)
     if not path.name:
-        raise ValueError(f"Invalid output path: {path}")
+        raise UnsafeOutputPath(f"Invalid output path: {path}")
     dir_fd = _open_parent_dir(path)
     try:
         try:
@@ -52,9 +105,11 @@ def validate_output_path(file_path: Union[str, Path]) -> Path:
         except FileNotFoundError:
             return path
         if stat.S_ISLNK(target_stat.st_mode):
-            raise ValueError(f"Refusing symlink output path: {path}")
+            raise UnsafeOutputPath(f"Refusing symlink output path: {path}")
         if not stat.S_ISREG(target_stat.st_mode):
-            raise ValueError(f"Output target must be a regular file: {path}")
+            raise UnsafeOutputPath(
+                f"Output target must be a regular file: {path}"
+            )
         return path
     finally:
         os.close(dir_fd)
@@ -68,7 +123,9 @@ def atomic_output(
     newline: Union[str, None] = None,
 ) -> Iterator[Any]:
     """Write through an exclusive temporary file and atomically replace target."""
-    path = validate_output_path(file_path)
+    path = Path(file_path)
+    if not path.name:
+        raise UnsafeOutputPath(f"Invalid output path: {path}")
     dir_fd = _open_parent_dir(path)
     temporary_name = f".{path.name}.{os.getpid()}.{secrets.token_hex(8)}.tmp"
     flags = (
@@ -78,7 +135,25 @@ def atomic_output(
         | getattr(os, "O_NOFOLLOW", 0)
     )
     try:
-        fd = os.open(temporary_name, flags, 0o666, dir_fd=dir_fd)
+        try:
+            target_stat = os.stat(
+                path.name,
+                dir_fd=dir_fd,
+                follow_symlinks=False,
+            )
+        except FileNotFoundError:
+            target_stat = None
+        existing_mode = None
+        if target_stat is not None:
+            if stat.S_ISLNK(target_stat.st_mode):
+                raise UnsafeOutputPath(f"Refusing symlink output path: {path}")
+            if not stat.S_ISREG(target_stat.st_mode):
+                raise UnsafeOutputPath(
+                    f"Output target must be a regular file: {path}"
+                )
+            existing_mode = stat.S_IMODE(target_stat.st_mode)
+
+        fd = os.open(temporary_name, flags, 0o600, dir_fd=dir_fd)
         if "b" in mode:
             handle = os.fdopen(fd, mode)
         else:
@@ -87,6 +162,8 @@ def atomic_output(
             yield handle
             handle.flush()
             os.fsync(handle.fileno())
+            if existing_mode is not None:
+                os.fchmod(handle.fileno(), existing_mode)
         finally:
             handle.close()
         os.replace(
@@ -95,8 +172,11 @@ def atomic_output(
             src_dir_fd=dir_fd,
             dst_dir_fd=dir_fd,
         )
-        os.fsync(dir_fd)
         temporary_name = ""
+        try:
+            os.fsync(dir_fd)
+        except OSError:
+            pass
     finally:
         if temporary_name:
             try:
@@ -121,6 +201,8 @@ def save_json(data: Dict[str, Any], file_path: Union[str, Path], indent: int = 2
     try:
         with atomic_output(file_path, "w") as f:
             json.dump(data, f, indent=indent, ensure_ascii=False)
+    except UnsafeOutputPath:
+        raise
     except Exception as e:
         raise ValueError(f"Error saving JSON file {file_path}: {e}")
 
@@ -131,6 +213,8 @@ def save_text(content: str, file_path: Union[str, Path]) -> None:
     try:
         with atomic_output(file_path, "w") as f:
             f.write(content)
+    except UnsafeOutputPath:
+        raise
     except Exception as e:
         raise ValueError(f"Error saving text file {file_path}: {e}")
 
@@ -149,6 +233,8 @@ def save_dataframe_csv(
     try:
         with atomic_output(file_path, "w", newline="") as handle:
             safe_rows.to_csv(handle, index=False)
+    except UnsafeOutputPath:
+        raise
     except Exception as e:
         raise ValueError(f"Error saving CSV file {file_path}: {e}") from e
 
@@ -169,6 +255,8 @@ def save_csv_rows(
                 writer.writerow(
                     [escape_csv_cell(row.get(key, "")) for key in fieldnames]
                 )
+    except UnsafeOutputPath:
+        raise
     except Exception as e:
         raise ValueError(f"Error saving CSV file {file_path}: {e}") from e
 

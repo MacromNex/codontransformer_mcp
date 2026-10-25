@@ -531,8 +531,15 @@ def submit_batch_optimization(
 
     input_path = Path(input_file).resolve()
     if output_dir:
-        output_file = str(Path(output_dir).resolve() / "batch_results.csv")
-        summary_file = str(Path(output_dir).resolve() / "batch_results_summary.txt")
+        from lib.io import validate_no_symlink_components
+
+        try:
+            validate_no_symlink_components(output_dir, include_leaf=True)
+        except ValueError as exc:
+            return {"status": "error", "error": str(exc)}
+        resolved_output_dir = Path(output_dir).resolve()
+        output_file = str(resolved_output_dir / "batch_results.csv")
+        summary_file = str(resolved_output_dir / "batch_results_summary.txt")
     else:
         output_file = "@JOB_DIR@/batch_results.csv"
         summary_file = "@JOB_DIR@/batch_results_summary.txt"

@@ -117,6 +117,20 @@ def test_save_text_rejects_symlinked_parent_directory(tmp_path):
     assert not (real_dir / "output.txt").exists()
 
 
+def test_save_text_rejects_nested_symlink_component(tmp_path):
+    save_text = require_io("save_text")
+    victim = tmp_path / "victim"
+    victim_subdir = victim / "sub"
+    victim_subdir.mkdir(parents=True)
+    link = tmp_path / "link"
+    link.symlink_to(victim, target_is_directory=True)
+
+    with pytest.raises(ValueError, match="symlink"):
+        save_text("NEW CONTENT\n", link / "sub" / "output.txt")
+
+    assert not (victim_subdir / "output.txt").exists()
+
+
 def test_save_text_atomically_replaces_regular_file(tmp_path):
     save_text = require_io("save_text")
     output = tmp_path / "output.txt"
@@ -126,6 +140,26 @@ def test_save_text_atomically_replaces_regular_file(tmp_path):
 
     assert output.read_text(encoding="utf-8") == "second\n"
     assert output.is_file() and not output.is_symlink()
+
+
+def test_save_text_preserves_existing_file_mode(tmp_path):
+    save_text = require_io("save_text")
+    output = tmp_path / "private.txt"
+    output.write_text("first\n", encoding="utf-8")
+    output.chmod(0o600)
+
+    save_text("second\n", output)
+
+    assert output.stat().st_mode & 0o777 == 0o600
+
+
+def test_save_text_creates_owner_only_file(tmp_path):
+    save_text = require_io("save_text")
+    output = tmp_path / "new.txt"
+
+    save_text("content\n", output)
+
+    assert output.stat().st_mode & 0o777 == 0o600
 
 
 @pytest.mark.parametrize("value", FORMULA_VALUES)
@@ -297,6 +331,29 @@ def test_submit_batch_optimization_rejects_existing_symlink(
     assert "symlink" in payload["error"].lower()
     assert calls == []
     assert target.read_text(encoding="utf-8") == "SENTINEL\n"
+
+
+def test_submit_batch_optimization_rejects_symlink_output_directory(
+    server_module,
+    tmp_path,
+):
+    server, calls = server_module
+    input_file = tmp_path / "input.csv"
+    real_output = tmp_path / "real-output"
+    linked_output = tmp_path / "linked-output"
+    real_output.mkdir()
+    linked_output.symlink_to(real_output, target_is_directory=True)
+    write_batch_input(input_file)
+
+    payload = server.submit_batch_optimization.fn(
+        input_file=str(input_file),
+        output_dir=str(linked_output),
+    )
+
+    assert payload["status"] == "error"
+    assert "symlink" in payload["error"].lower()
+    assert calls == []
+    assert not (real_output / "batch_results.csv").exists()
 
 
 def test_organism_plot_symlink_is_not_silently_accepted(tmp_path):

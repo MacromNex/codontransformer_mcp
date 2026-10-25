@@ -16,6 +16,8 @@ from .io import (
     save_dataframe_csv,
     save_json,
     save_text,
+    UnsafeOutputPath,
+    validate_no_symlink_components,
     validate_output_path,
 )
 from .utils import (
@@ -34,7 +36,8 @@ from .codon_prediction import (
 __all__ = [
     'atomic_output', 'load_json', 'save_json', 'save_text', 'load_text',
     'ensure_directory', 'escape_csv_cell', 'save_csv_rows',
-    'save_dataframe_csv', 'validate_output_path',
+    'save_dataframe_csv', 'UnsafeOutputPath',
+    'validate_no_symlink_components', 'validate_output_path',
     'calculate_gc_content', 'calculate_sequence_diversity', 'calculate_codon_usage_similarity',
     'format_model_output', 'get_device_info', 'MAX_PROTEIN_LENGTH',
     'predict_dna_sequence_wrapper', 'validate_protein_input'

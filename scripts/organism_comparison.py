@@ -87,6 +87,7 @@ script_dir = Path(__file__).parent
 sys.path.insert(0, str(script_dir))
 
 from lib.io import (
+    UnsafeOutputPath,
     atomic_output,
     load_json,
     save_dataframe_csv,
@@ -147,7 +148,7 @@ def plot_comparison_results(results_df: pd.DataFrame, output_dir: Path) -> bool:
 
         return True
 
-    except ValueError:
+    except UnsafeOutputPath:
         raise
     except Exception as e:
         print(f"⚠️ Error creating plots: {e}")

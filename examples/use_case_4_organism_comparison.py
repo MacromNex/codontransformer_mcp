@@ -49,6 +49,7 @@ from lib.codon_prediction import (
     validate_protein_input,
 )
 from lib.io import (
+    UnsafeOutputPath,
     atomic_output,
     save_dataframe_csv,
     save_text,
@@ -255,7 +256,7 @@ def main():
                 print(f"📈 Plots saved to: {args.plot_dir}/organism_comparison.png")
         except ImportError:
             print("⚠️ Matplotlib/seaborn not available. Skipping visualizations.")
-        except ValueError:
+        except UnsafeOutputPath:
             raise
         except Exception as e:
             print(f"⚠️ Error creating plots: {e}")
