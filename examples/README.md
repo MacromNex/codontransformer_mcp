@@ -10,6 +10,13 @@ All scripts should be run from the project root directory using:
 mamba run -p ./env python examples/[script_name].py [arguments]
 ```
 
+## Input Validation
+
+All examples accept protein sequences up to **2045 amino acids**. Longer
+inputs are rejected before model loading and are never silently truncated.
+The examples delegate inference to `predict_dna_sequence_wrapper()` so they
+share the same validation and model-provenance behavior as the MCP server.
+
 ## Use Cases
 
 ### 1. Single Sequence Optimization
@@ -122,7 +129,7 @@ mamba run -p ./env python examples/use_case_4_organism_comparison.py \
 
 ### CSV Format for Batch Processing
 Required columns:
-- `protein_sequence`: Protein amino acid sequence
+- `protein_sequence`: Protein amino acid sequence (maximum 2045 amino acids)
 - `organism`: Target organism name (if not using --organism override)
 
 Optional columns:
@@ -202,14 +209,26 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path("scripts").resolve()))
 
-from CodonTransformer.CodonPrediction import predict_dna_sequence
-from lib.codon_prediction import get_model_provenance, load_model_and_tokenizer
+from lib.codon_prediction import (
+    get_model_provenance,
+    load_model_and_tokenizer,
+    predict_dna_sequence_wrapper,
+    validate_protein_input,
+)
 
 # Load model once for multiple predictions
 tokenizer, model = load_model_and_tokenizer()
 print(get_model_provenance())
 
-# Your custom analysis logic here
+# Always validate before inference and reuse the wrapper
+protein = validate_protein_input("MSEKYIV")
+output = predict_dna_sequence_wrapper(
+    protein=protein,
+    organism="Escherichia coli general",
+    tokenizer=tokenizer,
+    model=model,
+)
+print(output.predicted_dna)
 ```
 
 ### Integration with Other Tools
