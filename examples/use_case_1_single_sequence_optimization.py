@@ -37,6 +37,7 @@ from lib.codon_prediction import (
     predict_dna_sequence_wrapper,
     validate_protein_input,
 )
+from lib.io import save_text
 from lib.utils import format_model_output
 
 def main():
@@ -101,8 +102,7 @@ def main():
 
         # Save to file if requested
         if args.output:
-            with open(args.output, 'w') as f:
-                f.write(formatted_output)
+            save_text(formatted_output, args.output)
             print(f"\n💾 Results saved to: {args.output}")
 
         # Print additional statistics

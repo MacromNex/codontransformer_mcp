@@ -64,7 +64,12 @@ DEFAULT_CONFIG = {
 script_dir = Path(__file__).parent
 sys.path.insert(0, str(script_dir))
 
-from lib.io import save_text, load_json, ensure_directory
+from lib.io import (
+    load_json,
+    save_dataframe_csv,
+    save_text,
+    validate_output_path,
+)
 from lib.utils import calculate_gc_content, get_device_info
 from lib.codon_prediction import (
     get_model_provenance,
@@ -270,13 +275,9 @@ def run_batch_optimization(
         output_paths = {}
         if output_file:
             output_path = Path(output_file)
-            ensure_directory(output_path.parent)
+            validate_output_path(output_path)
 
-            # Save main results
-            results_df.to_csv(output_path, index=False)
-            output_paths['results'] = str(output_path)
-
-            # Save summary if requested
+            summary_path = None
             if config['output']['include_summary']:
                 summary_path = (
                     Path(summary_output_file)
@@ -285,6 +286,14 @@ def run_batch_optimization(
                         output_path.stem + '_summary'
                     )
                 )
+                validate_output_path(summary_path)
+
+            # Save main results
+            save_dataframe_csv(results_df, output_path)
+            output_paths['results'] = str(output_path)
+
+            # Save summary if requested
+            if summary_path is not None:
                 summary_content = create_summary_content(
                     input_file, output_path, statistics, organism_distribution
                 )

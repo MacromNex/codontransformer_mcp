@@ -60,7 +60,7 @@ DEFAULT_CONFIG = {
 script_dir = Path(__file__).parent
 sys.path.insert(0, str(script_dir))
 
-from lib.io import save_text, load_json, ensure_directory
+from lib.io import load_json, save_text
 from lib.utils import calculate_gc_content, format_model_output, get_device_info
 from lib.codon_prediction import (
     get_model_provenance,
@@ -162,7 +162,6 @@ def run_single_sequence_optimization(
         output_path = None
         if output_file:
             output_path = Path(output_file)
-            ensure_directory(output_path.parent)
 
             # Prepare content to save
             content = formatted_output

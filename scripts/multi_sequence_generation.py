@@ -61,7 +61,7 @@ DEFAULT_CONFIG = {
 script_dir = Path(__file__).parent
 sys.path.insert(0, str(script_dir))
 
-from lib.io import save_text, load_json, ensure_directory
+from lib.io import load_json, save_csv_rows, save_text
 from lib.utils import calculate_gc_content, calculate_sequence_diversity, get_device_info
 from lib.codon_prediction import (
     get_model_provenance,
@@ -77,19 +77,32 @@ from lib.codon_prediction import (
 def save_sequences_as_fasta(sequences: List[str], file_path: Path,
                            organism: str, temperature: float):
     """Save sequences in FASTA format."""
-    with open(file_path, 'w') as f:
-        for i, seq in enumerate(sequences, 1):
-            header = f">Sequence_{i}_temp_{temperature}_organism_{organism.replace(' ', '_')}"
-            f.write(f"{header}\n{seq}\n")
+    lines = []
+    for i, seq in enumerate(sequences, 1):
+        header = f">Sequence_{i}_temp_{temperature}_organism_{organism.replace(' ', '_')}"
+        lines.extend([header, seq])
+    save_text("\n".join(lines) + "\n", file_path)
 
 
 def save_statistics_csv(sequences: List[str], gc_contents: List[float],
                        file_path: Path, organism: str, temperature: float):
     """Save sequence statistics as CSV."""
-    with open(file_path, 'w') as f:
-        f.write("sequence_id,dna_sequence,length,gc_content,organism,temperature\n")
-        for i, (seq, gc) in enumerate(zip(sequences, gc_contents), 1):
-            f.write(f"Sequence_{i},{seq},{len(seq)},{gc:.2f},{organism},{temperature}\n")
+    rows = [
+        {
+            "sequence_id": f"Sequence_{i}",
+            "dna_sequence": seq,
+            "length": len(seq),
+            "gc_content": f"{gc:.2f}",
+            "organism": organism,
+            "temperature": temperature,
+        }
+        for i, (seq, gc) in enumerate(zip(sequences, gc_contents), 1)
+    ]
+    save_csv_rows(
+        rows,
+        ["sequence_id", "dna_sequence", "length", "gc_content", "organism", "temperature"],
+        file_path,
+    )
 
 
 # ==============================================================================
@@ -216,7 +229,6 @@ def run_multi_sequence_generation(
         output_paths = {}
         if output_file:
             output_path = Path(output_file)
-            ensure_directory(output_path.parent)
 
             if config['output']['fasta_format']:
                 save_sequences_as_fasta(
@@ -233,7 +245,6 @@ def run_multi_sequence_generation(
         # Save statistics if requested
         if stats_output_file:
             stats_path = Path(stats_output_file)
-            ensure_directory(stats_path.parent)
             save_statistics_csv(sequences, gc_contents, stats_path, organism,
                                config['generation']['temperature'])
             output_paths['statistics'] = str(stats_path)

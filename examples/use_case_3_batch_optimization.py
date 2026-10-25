@@ -43,6 +43,7 @@ from lib.codon_prediction import (
     predict_dna_sequence_wrapper,
     validate_protein_input,
 )
+from lib.io import save_dataframe_csv, save_text, validate_output_path
 
 def calculate_gc_content(dna_sequence):
     """Calculate GC content of a DNA sequence."""
@@ -217,23 +218,29 @@ def main():
             base_name = os.path.splitext(os.path.basename(args.input))[0]
             args.output = f"{base_name}_optimized.csv"
 
-        results_df.to_csv(args.output, index=False)
+        stats_file = args.output.replace('.csv', '_summary.txt')
+        validate_output_path(args.output)
+        validate_output_path(stats_file)
+
+        save_dataframe_csv(results_df, args.output)
         print(f"\n💾 Results saved to: {args.output}")
 
-        # Save summary statistics
-        stats_file = args.output.replace('.csv', '_summary.txt')
-        with open(stats_file, 'w') as f:
-            f.write("CodonTransformer Batch Optimization Summary\n")
-            f.write("=" * 45 + "\n\n")
-            f.write(f"Input file: {args.input}\n")
-            f.write(f"Output file: {args.output}\n")
-            f.write(f"Processing time: {processing_time:.2f} seconds\n")
-            f.write(f"Successfully processed: {len(results_df)}/{len(df)} sequences\n\n")
-            f.write("Sequence Statistics:\n")
-            f.write(f"  Mean protein length: {results_df['protein_length'].mean():.1f} aa\n")
-            f.write(f"  Mean DNA length: {results_df['dna_length'].mean():.1f} bp\n")
-            f.write(f"  GC content range: {results_df['gc_content'].min():.1f}% - {results_df['gc_content'].max():.1f}%\n")
-            f.write(f"  Mean GC content: {results_df['gc_content'].mean():.1f}%\n")
+        summary_content = [
+            "CodonTransformer Batch Optimization Summary",
+            "=" * 45,
+            "",
+            f"Input file: {args.input}",
+            f"Output file: {args.output}",
+            f"Processing time: {processing_time:.2f} seconds",
+            f"Successfully processed: {len(results_df)}/{len(df)} sequences",
+            "",
+            "Sequence Statistics:",
+            f"  Mean protein length: {results_df['protein_length'].mean():.1f} aa",
+            f"  Mean DNA length: {results_df['dna_length'].mean():.1f} bp",
+            f"  GC content range: {results_df['gc_content'].min():.1f}% - {results_df['gc_content'].max():.1f}%",
+            f"  Mean GC content: {results_df['gc_content'].mean():.1f}%",
+        ]
+        save_text("\n".join(summary_content) + "\n", stats_file)
 
         print(f"📈 Summary saved to: {stats_file}")
 

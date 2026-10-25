@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import csv
 import json
 import sys
 from pathlib import Path
@@ -21,7 +20,7 @@ from lib.codon_prediction import (
     validate_protein_input,
     write_model_provenance,
 )
-from lib.io import ensure_directory
+from lib.io import save_csv_rows, save_text, validate_output_path
 from lib.utils import calculate_gc_content
 
 
@@ -64,8 +63,8 @@ def main() -> int:
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     output_path = Path(args.output)
     stats_path = Path(args.stats_output)
-    ensure_directory(output_path.parent)
-    ensure_directory(stats_path.parent)
+    validate_output_path(output_path)
+    validate_output_path(stats_path)
 
     print("Loading CodonTransformer model and tokenizer...", flush=True)
     tokenizer, model = load_model_and_tokenizer(device, MODEL_CONFIG)
@@ -118,11 +117,8 @@ def main() -> int:
             flush=True,
         )
 
-    output_path.write_text("\n".join(fasta_lines) + "\n", encoding="utf-8")
-    with stats_path.open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
-        writer.writeheader()
-        writer.writerows(rows)
+    save_text("\n".join(fasta_lines) + "\n", output_path)
+    save_csv_rows(rows, list(rows[0]), stats_path)
     print(
         f"Saved {len(rows)} sequences for {len(proteins)} proteins to {output_path}",
         flush=True,

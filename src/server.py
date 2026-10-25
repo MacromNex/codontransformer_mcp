@@ -541,6 +541,12 @@ def submit_batch_optimization(
             "status": "error",
             "error": "output file must not overwrite the input file",
         }
+    for output_path in (output_file, summary_file):
+        if output_path != "@JOB_DIR@/batch_results.csv" and Path(output_path).is_symlink():
+            return {
+                "status": "error",
+                "error": f"output file must not be a symlink: {output_path}",
+            }
 
     return job_manager.submit_job(
         script_path=script_path,

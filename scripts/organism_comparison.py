@@ -86,7 +86,13 @@ DEFAULT_CONFIG = {
 script_dir = Path(__file__).parent
 sys.path.insert(0, str(script_dir))
 
-from lib.io import save_text, load_json, ensure_directory
+from lib.io import (
+    atomic_output,
+    load_json,
+    save_dataframe_csv,
+    save_text,
+    validate_output_path,
+)
 from lib.utils import calculate_gc_content, calculate_codon_usage_similarity, get_device_info
 from lib.codon_prediction import (
     get_model_provenance,
@@ -130,11 +136,19 @@ def plot_comparison_results(results_df: pd.DataFrame, output_dir: Path) -> bool:
 
         plt.tight_layout()
         plot_path = output_dir / 'organism_comparison.png'
-        plt.savefig(plot_path, dpi=300, bbox_inches='tight')
+        with atomic_output(plot_path, "wb") as handle:
+            plt.savefig(
+                handle,
+                format="png",
+                dpi=300,
+                bbox_inches="tight",
+            )
         plt.close()
 
         return True
 
+    except ValueError:
+        raise
     except Exception as e:
         print(f"⚠️ Error creating plots: {e}")
         return False
@@ -282,15 +296,19 @@ def run_organism_comparison(
         output_paths = {}
         if output_file:
             output_path = Path(output_file)
-            ensure_directory(output_path.parent)
+            analysis_path = output_path.with_suffix('.txt').with_stem(
+                output_path.stem + '_analysis'
+            )
+            validate_output_path(output_path)
+            if config['output']['include_detailed_analysis']:
+                validate_output_path(analysis_path)
 
             # Save main results
-            results_df.to_csv(output_path, index=False)
+            save_dataframe_csv(results_df, output_path)
             output_paths['results'] = str(output_path)
 
             # Save detailed analysis if requested
             if config['output']['include_detailed_analysis']:
-                analysis_path = output_path.with_suffix('.txt').with_stem(output_path.stem + '_analysis')
                 analysis_content = create_analysis_content(
                     input_protein, results_df, similarities, statistics, failed_organisms
                 )
@@ -300,10 +318,11 @@ def run_organism_comparison(
         # Create plots if requested
         if config['output']['create_plots'] and plot_dir:
             plot_dir_path = Path(plot_dir)
-            ensure_directory(plot_dir_path)
+            plot_path = plot_dir_path / 'organism_comparison.png'
+            validate_output_path(plot_path)
 
             if plot_comparison_results(results_df, plot_dir_path):
-                output_paths['plots'] = str(plot_dir_path / 'organism_comparison.png')
+                output_paths['plots'] = str(plot_path)
 
         result = {
             "results_df": results_df,

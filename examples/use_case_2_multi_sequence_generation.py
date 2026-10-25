@@ -37,6 +37,7 @@ from lib.codon_prediction import (
     predict_dna_sequence_wrapper,
     validate_protein_input,
 )
+from lib.io import save_csv_rows, save_text
 
 def calculate_gc_content(dna_sequence):
     """Calculate GC content of a DNA sequence."""
@@ -156,18 +157,40 @@ def main():
 
         # Save sequences to FASTA file if requested
         if args.output:
-            with open(args.output, 'w') as f:
-                for i, seq in enumerate(sequences, 1):
-                    f.write(f">Sequence_{i}_temp_{args.temperature}_organism_{args.organism.replace(' ', '_')}\n")
-                    f.write(f"{seq}\n")
+            fasta_lines = []
+            for i, seq in enumerate(sequences, 1):
+                fasta_lines.append(
+                    f">Sequence_{i}_temp_{args.temperature}_organism_{args.organism.replace(' ', '_')}"
+                )
+                fasta_lines.append(seq)
+            save_text("\n".join(fasta_lines) + "\n", args.output)
             print(f"💾 Sequences saved to: {args.output}")
 
         # Save statistics to CSV if requested
         if args.stats_output:
-            with open(args.stats_output, 'w') as f:
-                f.write("sequence_id,dna_sequence,length,gc_content,organism,temperature\n")
-                for i, (seq, gc) in enumerate(zip(sequences, gc_contents), 1):
-                    f.write(f"Sequence_{i},{seq},{len(seq)},{gc:.2f},{args.organism},{args.temperature}\n")
+            rows = [
+                {
+                    "sequence_id": f"Sequence_{i}",
+                    "dna_sequence": seq,
+                    "length": len(seq),
+                    "gc_content": f"{gc:.2f}",
+                    "organism": args.organism,
+                    "temperature": args.temperature,
+                }
+                for i, (seq, gc) in enumerate(zip(sequences, gc_contents), 1)
+            ]
+            save_csv_rows(
+                rows,
+                [
+                    "sequence_id",
+                    "dna_sequence",
+                    "length",
+                    "gc_content",
+                    "organism",
+                    "temperature",
+                ],
+                args.stats_output,
+            )
             print(f"📈 Statistics saved to: {args.stats_output}")
 
         return 0

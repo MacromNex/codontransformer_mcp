@@ -48,6 +48,12 @@ from lib.codon_prediction import (
     predict_dna_sequence_wrapper,
     validate_protein_input,
 )
+from lib.io import (
+    atomic_output,
+    save_dataframe_csv,
+    save_text,
+    validate_output_path,
+)
 
 def calculate_gc_content(dna_sequence):
     """Calculate GC content of a DNA sequence."""
@@ -93,7 +99,14 @@ def plot_comparison_results(results_df, output_dir):
         plt.xticks(rotation=45, ha='right')
 
         plt.tight_layout()
-        plt.savefig(os.path.join(output_dir, 'organism_comparison.png'), dpi=300, bbox_inches='tight')
+        plot_path = os.path.join(output_dir, 'organism_comparison.png')
+        with atomic_output(plot_path, "wb") as handle:
+            plt.savefig(
+                handle,
+                format="png",
+                dpi=300,
+                bbox_inches="tight",
+            )
         plt.close()
 
         return True
@@ -226,7 +239,13 @@ def main():
                 print(f"  {pair}: {similarity:.1f}% identical codons")
 
         # Save results
-        results_df.to_csv(args.output, index=False)
+        analysis_file = args.output.replace('.csv', '_analysis.txt')
+        plot_path = os.path.join(args.plot_dir, "organism_comparison.png")
+        validate_output_path(args.output)
+        validate_output_path(analysis_file)
+        validate_output_path(plot_path)
+
+        save_dataframe_csv(results_df, args.output)
         print(f"\n💾 Results saved to: {args.output}")
 
         # Create visualizations
@@ -236,28 +255,37 @@ def main():
                 print(f"📈 Plots saved to: {args.plot_dir}/organism_comparison.png")
         except ImportError:
             print("⚠️ Matplotlib/seaborn not available. Skipping visualizations.")
+        except ValueError:
+            raise
         except Exception as e:
             print(f"⚠️ Error creating plots: {e}")
 
         # Save detailed analysis
-        analysis_file = args.output.replace('.csv', '_analysis.txt')
-        with open(analysis_file, 'w') as f:
-            f.write("CodonTransformer Organism Comparison Analysis\n")
-            f.write("=" * 50 + "\n\n")
-            f.write(f"Input protein: {protein}\n")
-            f.write(f"Protein length: {len(protein)} amino acids\n\n")
+        lines = [
+            "CodonTransformer Organism Comparison Analysis",
+            "=" * 50,
+            "",
+            f"Input protein: {protein}",
+            f"Protein length: {len(protein)} amino acids",
+            "",
+            "Organism Results:",
+        ]
+        for _, row in results_df.iterrows():
+            lines.extend(
+                [
+                    "",
+                    f"{row['organism']}:",
+                    f"  DNA length: {row['dna_length']} bp",
+                    f"  GC content: {row['gc_content']}%",
+                    f"  DNA sequence: {row['predicted_dna']}",
+                ]
+            )
 
-            f.write("Organism Results:\n")
-            for _, row in results_df.iterrows():
-                f.write(f"\n{row['organism']}:\n")
-                f.write(f"  DNA length: {row['dna_length']} bp\n")
-                f.write(f"  GC content: {row['gc_content']}%\n")
-                f.write(f"  DNA sequence: {row['predicted_dna']}\n")
-
-            if similarities:
-                f.write("\nSequence Similarities:\n")
-                for pair, similarity in sorted_similarities:
-                    f.write(f"  {pair}: {similarity:.1f}%\n")
+        if similarities:
+            lines.extend(["", "Sequence Similarities:"])
+            for pair, similarity in sorted_similarities:
+                lines.append(f"  {pair}: {similarity:.1f}%")
+        save_text("\n".join(lines) + "\n", analysis_file)
 
         print(f"📋 Detailed analysis saved to: {analysis_file}")
 

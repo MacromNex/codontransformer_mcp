@@ -19,6 +19,8 @@ from typing import Union, List, Dict, Any, Optional
 import torch
 from dataclasses import dataclass
 
+from .io import atomic_output
+
 
 MODEL_ID = "adibvafa/CodonTransformer"
 MODEL_REVISION = "9744dcc920d813066391fc828d7a590207f148e8"
@@ -490,13 +492,8 @@ def write_model_provenance(
             + ", ".join(errors)
         )
     output = Path(path)
-    output.parent.mkdir(parents=True, exist_ok=True)
-    temporary = output.with_suffix(output.suffix + ".tmp")
-    temporary.write_text(
-        json.dumps(data, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
-    temporary.replace(output)
+    with atomic_output(output) as handle:
+        handle.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
 
 
 def predict_dna_sequence_wrapper(

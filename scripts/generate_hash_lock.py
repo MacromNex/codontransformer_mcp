@@ -18,6 +18,8 @@ from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name, parse_wheel_filename
 from packaging.version import Version
 
+from lib.io import save_text
+
 
 def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
@@ -192,10 +194,7 @@ def generate_hash_lock(
             suffix = " \\" if index < len(hashes) else ""
             lines.append(f"    --hash=sha256:{digest}{suffix}")
 
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = output_path.with_suffix(output_path.suffix + ".tmp")
-    temporary.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    temporary.replace(output_path)
+    save_text("\n".join(lines) + "\n", output_path)
 
 
 def build_parser() -> argparse.ArgumentParser:
