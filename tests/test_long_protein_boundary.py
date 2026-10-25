@@ -508,4 +508,3 @@ def test_async_batch_optimization_job_fails_for_all_over_limit(
     assert not output_file.exists()
     assert not (tmp_path / "model-provenance.json").exists()
 
-

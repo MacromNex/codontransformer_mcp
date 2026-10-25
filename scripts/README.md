@@ -16,6 +16,7 @@ Clean, self-contained scripts extracted from use cases for MCP tool wrapping.
 | `single_sequence_optimization.py` | Optimize single protein to DNA | Yes (model) | `configs/single_sequence_config.json` |
 | `multi_sequence_generation.py` | Generate multiple DNA variants | Yes (model) | `configs/multi_sequence_config.json` |
 | `batch_optimization.py` | Batch process CSV of proteins | Yes (model) | `configs/batch_optimization_config.json` |
+| `batch_variants.py` | Generate variants for multiple proteins in one background job | Yes (model) | None |
 | `organism_comparison.py` | Compare across organisms | Yes (model) | `configs/organism_comparison_config.json` |
 
 ## Shared Library
@@ -38,6 +39,14 @@ mamba activate ./env  # or: conda activate ./env
 The scripts use the installed CodonTransformer package by default. A local
 checkout at `repo/CodonTransformer` is ignored unless explicitly enabled with
 `CODONTRANSFORMER_ALLOW_LOCAL_REPO=1`.
+
+### Protein Length Limit
+
+All script entry points accept protein sequences up to **2045 amino acids**.
+Longer inputs are rejected before model loading and are never silently
+truncated. Batch optimization excludes invalid rows from results and counts
+them as failed; when no valid rows remain, it exits nonzero without writing a
+result file.
 
 ### Single Sequence Optimization
 

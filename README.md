@@ -121,6 +121,14 @@ return to the installed package.
 
 You can use the scripts directly without MCP for local processing.
 
+### Protein Length Limit
+
+CodonTransformer accepts protein sequences up to **2045 amino acids**. Longer
+inputs are rejected before model loading and are never silently truncated.
+For CSV batch processing, invalid rows are omitted from results and counted as
+failed; if no valid rows remain, the command exits nonzero and writes no
+result file. The `validate_protein_sequence` MCP tool reports the same limit.
+
 ### Available Scripts
 
 | Script | Description | Example |
@@ -146,7 +154,7 @@ python scripts/single_sequence_optimization.py \
 ```
 
 **Parameters:**
-- `--input, -i`: Protein sequence to optimize (required)
+- `--input, -i`: Protein sequence to optimize (required, maximum 2045 amino acids)
 - `--organism, -o`: Target organism name (default: "Escherichia coli general")
 - `--deterministic`: Enable deterministic optimization
 - `--temperature`: Sampling temperature 0.2-0.8 (default: 0.2)
@@ -164,7 +172,7 @@ python scripts/multi_sequence_generation.py \
 ```
 
 **Parameters:**
-- `--input, -i`: Protein sequence to optimize (required)
+- `--input, -i`: Protein sequence to optimize (required, maximum 2045 amino acids)
 - `--organism, -o`: Target organism (default: "Escherichia coli general")
 - `--num-sequences`: Number of variants to generate (default: 5)
 - `--temperature`: Diversity control 0.2-0.8 (default: 0.5)
@@ -185,7 +193,7 @@ python scripts/batch_optimization.py \
 ```
 
 **Parameters:**
-- `--input, -i`: CSV file with protein_sequence and organism columns (required)
+- `--input, -i`: CSV file with protein_sequence and organism columns (required; each protein is limited to 2045 amino acids)
 - `--output, -o`: Results CSV file (default: `<input>_optimized.csv`)
 - `--organism`: Override organism for all sequences (optional)
 - `--max-sequences`: Limit processing for testing (optional)
@@ -341,6 +349,10 @@ gemini
 
 ## Available Tools
 
+All MCP tools that accept protein input enforce the same 2045-amino-acid
+maximum. Over-limit inputs return a validation error before model loading;
+batch jobs exclude invalid rows and fail when no valid rows remain.
+
 ### Quick Operations (Sync API)
 
 These tools return results immediately (< 10 minutes):
@@ -377,7 +389,7 @@ These tools return a job_id for tracking (> 10 minutes):
 
 | Tool | Description |
 |------|-------------|
-| `validate_protein_sequence` | Validate protein sequence format |
+| `validate_protein_sequence` | Validate protein format and the 2045-amino-acid maximum |
 | `get_supported_organisms` | List available target organisms |
 | `get_example_data` | Get example datasets and formats |
 
@@ -509,7 +521,7 @@ The `examples/data/` directory contains sample data for testing:
 ### Sample Dataset Format
 
 The `sample_dataset.csv` contains:
-- **protein_sequence**: Protein sequences to optimize
+- **protein_sequence**: Protein sequences to optimize (maximum 2045 amino acids each)
 - **organism**: Target organism for each sequence
 - **predicted_dna**: Example output column (empty in input)
 
@@ -662,10 +674,13 @@ du -sh ~/.cache/huggingface/
 
 ### Common Error Messages
 
-1. **"Invalid protein sequence"**: Use only standard amino acid letters (A-Z, no X or *)
-2. **"Organism not supported"**: Use `get_supported_organisms` to see available options
-3. **"Job not found"**: Check job_id spelling and use `list_jobs` to see all jobs
-4. **"File not found"**: Use absolute paths or ensure files exist with `ls -la`
+1. **"Invalid protein sequence"**: Use the standard amino acid letters
+   `ACDEFGHIKLMNPQRSTVWY` without ambiguous or stop symbols.
+2. **"protein sequence exceeds the maximum supported length"**: Split the
+   input into sequences of at most 2045 amino acids; inputs are not truncated.
+3. **"Organism not supported"**: Use `get_supported_organisms` to see available options
+4. **"Job not found"**: Check job_id spelling and use `list_jobs` to see all jobs
+5. **"File not found"**: Use absolute paths or ensure files exist with `ls -la`
 
 ---
 
