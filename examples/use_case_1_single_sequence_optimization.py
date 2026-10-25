@@ -31,7 +31,13 @@ sys.path.insert(0, os.path.abspath(repo_path))
 scripts_path = os.path.join(os.path.dirname(__file__), '..', 'scripts')
 sys.path.insert(0, os.path.abspath(scripts_path))
 
-from lib.codon_prediction import get_model_provenance, load_model_and_tokenizer
+from lib.codon_prediction import (
+    get_model_provenance,
+    load_model_and_tokenizer,
+    predict_dna_sequence_wrapper,
+    validate_protein_input,
+)
+from lib.utils import format_model_output
 
 def main():
     parser = argparse.ArgumentParser(description='Single sequence codon optimization with CodonTransformer')
@@ -54,13 +60,11 @@ def main():
     args = parser.parse_args()
 
     try:
-        # Import CodonTransformer modules
-        from CodonTransformer.CodonPrediction import predict_dna_sequence
-        from CodonTransformer.CodonJupyter import format_model_output
+        protein = validate_protein_input(args.protein)
 
         print("🧬 CodonTransformer Single Sequence Optimization")
         print("=" * 50)
-        print(f"Protein: {args.protein}")
+        print(f"Protein: {protein}")
         print(f"Organism: {args.organism}")
         print(f"Deterministic: {args.deterministic}")
         if not args.deterministic:
@@ -80,8 +84,8 @@ def main():
 
         # Predict optimized DNA sequence
         print("🔬 Predicting optimized DNA sequence...")
-        output = predict_dna_sequence(
-            protein=args.protein,
+        output = predict_dna_sequence_wrapper(
+            protein=protein,
             organism=args.organism,
             device=device,
             tokenizer=tokenizer,
@@ -104,7 +108,7 @@ def main():
         # Print additional statistics
         predicted_dna = output.predicted_dna
         print(f"\n📊 Sequence Statistics:")
-        print(f"Input protein length: {len(args.protein)} amino acids")
+        print(f"Input protein length: {len(protein)} amino acids")
         print(f"Predicted DNA length: {len(predicted_dna)} nucleotides")
         print(f"GC content: {(predicted_dna.count('G') + predicted_dna.count('C')) / len(predicted_dna) * 100:.1f}%")
 

@@ -37,7 +37,12 @@ sys.path.insert(0, os.path.abspath(repo_path))
 scripts_path = os.path.join(os.path.dirname(__file__), '..', 'scripts')
 sys.path.insert(0, os.path.abspath(scripts_path))
 
-from lib.codon_prediction import get_model_provenance, load_model_and_tokenizer
+from lib.codon_prediction import (
+    get_model_provenance,
+    load_model_and_tokenizer,
+    predict_dna_sequence_wrapper,
+    validate_protein_input,
+)
 
 def calculate_gc_content(dna_sequence):
     """Calculate GC content of a DNA sequence."""
@@ -66,9 +71,6 @@ def main():
     args = parser.parse_args()
 
     try:
-        # Import CodonTransformer modules
-        from CodonTransformer.CodonPrediction import predict_dna_sequence
-
         print("🧬 CodonTransformer Batch Optimization")
         print("=" * 45)
         print(f"Input file: {args.input}")
@@ -104,6 +106,24 @@ def main():
         print(f"Columns: {list(df.columns)}")
         print()
 
+        validated_proteins = {}
+        validation_errors = {}
+        for idx, row in df.iterrows():
+            try:
+                validated_proteins[idx] = validate_protein_input(
+                    row['protein_sequence']
+                )
+            except ValueError as exc:
+                validation_errors[idx] = str(exc)
+                print(f"⚠️ Invalid protein at row {idx}: {exc}")
+
+        if not validated_proteins:
+            first_error = next(iter(validation_errors.values()), "no rows")
+            raise ValueError(
+                "No valid protein sequences were found; "
+                f"{len(df)} row(s) failed validation. First error: {first_error}"
+            )
+
         # Setup device
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         print(f"Using device: {device}")
@@ -122,16 +142,13 @@ def main():
 
         for idx, row in tqdm(df.iterrows(), total=len(df), desc="Optimizing"):
             try:
-                protein = row['protein_sequence']
+                if idx not in validated_proteins:
+                    continue
+                protein = validated_proteins[idx]
                 organism = args.organism if args.organism else row['organism']
 
-                # Skip if protein is empty or NaN
-                if pd.isna(protein) or not protein.strip():
-                    print(f"⚠️ Skipping empty protein at row {idx}")
-                    continue
-
                 # Predict optimized DNA sequence
-                output = predict_dna_sequence(
+                output = predict_dna_sequence_wrapper(
                     protein=protein,
                     organism=organism,
                     device=device,

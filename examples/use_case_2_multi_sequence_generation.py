@@ -31,7 +31,12 @@ sys.path.insert(0, os.path.abspath(repo_path))
 scripts_path = os.path.join(os.path.dirname(__file__), '..', 'scripts')
 sys.path.insert(0, os.path.abspath(scripts_path))
 
-from lib.codon_prediction import get_model_provenance, load_model_and_tokenizer
+from lib.codon_prediction import (
+    get_model_provenance,
+    load_model_and_tokenizer,
+    predict_dna_sequence_wrapper,
+    validate_protein_input,
+)
 
 def calculate_gc_content(dna_sequence):
     """Calculate GC content of a DNA sequence."""
@@ -77,12 +82,11 @@ def main():
     args = parser.parse_args()
 
     try:
-        # Import CodonTransformer modules
-        from CodonTransformer.CodonPrediction import predict_dna_sequence
+        protein = validate_protein_input(args.protein)
 
         print("🧬 CodonTransformer Multi-Sequence Generation")
         print("=" * 55)
-        print(f"Protein: {args.protein}")
+        print(f"Protein: {protein}")
         print(f"Organism: {args.organism}")
         print(f"Number of sequences: {args.num_sequences}")
         print(f"Temperature: {args.temperature}")
@@ -104,8 +108,8 @@ def main():
         # Generate multiple sequences
         print(f"🔬 Generating {args.num_sequences} DNA sequence variants...")
 
-        outputs = predict_dna_sequence(
-            protein=args.protein,
+        outputs = predict_dna_sequence_wrapper(
+            protein=protein,
             organism=args.organism,
             device=device,
             tokenizer=tokenizer,

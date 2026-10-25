@@ -42,7 +42,12 @@ sys.path.insert(0, os.path.abspath(repo_path))
 scripts_path = os.path.join(os.path.dirname(__file__), '..', 'scripts')
 sys.path.insert(0, os.path.abspath(scripts_path))
 
-from lib.codon_prediction import get_model_provenance, load_model_and_tokenizer
+from lib.codon_prediction import (
+    get_model_provenance,
+    load_model_and_tokenizer,
+    predict_dna_sequence_wrapper,
+    validate_protein_input,
+)
 
 def calculate_gc_content(dna_sequence):
     """Calculate GC content of a DNA sequence."""
@@ -114,13 +119,12 @@ def main():
     args = parser.parse_args()
 
     try:
-        # Import CodonTransformer modules
-        from CodonTransformer.CodonPrediction import predict_dna_sequence
+        protein = validate_protein_input(args.protein)
 
         print("🧬 CodonTransformer Organism Comparison")
         print("=" * 50)
-        print(f"Protein: {args.protein}")
-        print(f"Protein length: {len(args.protein)} amino acids")
+        print(f"Protein: {protein}")
+        print(f"Protein length: {len(protein)} amino acids")
         print(f"Deterministic: {args.deterministic}")
         print()
 
@@ -149,8 +153,8 @@ def main():
         for organism in tqdm(organisms, desc="Processing organisms"):
             try:
                 # Predict optimized DNA sequence
-                output = predict_dna_sequence(
-                    protein=args.protein,
+                output = predict_dna_sequence_wrapper(
+                    protein=protein,
                     organism=organism,
                     device=device,
                     tokenizer=tokenizer,
@@ -169,7 +173,7 @@ def main():
                     'predicted_dna': predicted_dna,
                     'dna_length': len(predicted_dna),
                     'gc_content': round(gc_content, 2),
-                    'protein_length': len(args.protein),
+                    'protein_length': len(protein),
                     'deterministic': args.deterministic,
                     'temperature': args.temperature if not args.deterministic else None
                 }
@@ -240,8 +244,8 @@ def main():
         with open(analysis_file, 'w') as f:
             f.write("CodonTransformer Organism Comparison Analysis\n")
             f.write("=" * 50 + "\n\n")
-            f.write(f"Input protein: {args.protein}\n")
-            f.write(f"Protein length: {len(args.protein)} amino acids\n\n")
+            f.write(f"Input protein: {protein}\n")
+            f.write(f"Protein length: {len(protein)} amino acids\n\n")
 
             f.write("Organism Results:\n")
             for _, row in results_df.iterrows():
