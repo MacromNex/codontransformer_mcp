@@ -132,6 +132,11 @@ Required columns:
 - `protein_sequence`: Protein amino acid sequence (maximum 2045 amino acids)
 - `organism`: Target organism name (if not using --organism override)
 
+During batch processing, over-limit rows are omitted from results and counted
+as failures. A mixed batch still writes valid rows and reports the processed
+count out of the total row count; an all-invalid batch exits nonzero without
+writing result or summary files.
+
 Optional columns:
 - `sequence_id`: Custom identifier
 - `description`: Sequence description
@@ -216,12 +221,13 @@ from lib.codon_prediction import (
     validate_protein_input,
 )
 
-# Load model once for multiple predictions
+# Always validate before loading the model
+protein = validate_protein_input("MSEKYIV")
+
+# Load once for multiple predictions
 tokenizer, model = load_model_and_tokenizer()
 print(get_model_provenance())
 
-# Always validate before inference and reuse the wrapper
-protein = validate_protein_input("MSEKYIV")
 output = predict_dna_sequence_wrapper(
     protein=protein,
     organism="Escherichia coli general",
