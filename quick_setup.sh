@@ -39,15 +39,17 @@ if [ ! -x "$ENV_DIR/bin/python" ]; then
         echo "Created venv with python3 -m venv"
     else
         echo "python3 venv unavailable; bootstrapping virtualenv in user space"
-        python3 -m pip install --target "$BOOTSTRAP_DIR" virtualenv
+        python3 -m pip install --require-hashes --no-deps \
+            --target "$BOOTSTRAP_DIR" -r requirements-bootstrap-hashes.txt
         PYTHONPATH="$BOOTSTRAP_DIR" python3 -m virtualenv \
             --python=python3 "$ENV_DIR"
     fi
 fi
 
-"$ENV_DIR/bin/python" -m pip install --upgrade \
-    "pip==25.3" "setuptools==70.3.0" "wheel==0.48.0"
-"$ENV_DIR/bin/python" -m pip install --no-deps -r requirements-lock.txt
+"$ENV_DIR/bin/python" -m pip install --require-hashes --no-deps \
+    -r requirements-runtime-bootstrap-hashes.txt
+"$ENV_DIR/bin/python" -m pip install --require-hashes --no-deps \
+    -r requirements-lock-hashes.txt
 "$ENV_DIR/bin/python" -c \
     "import fastmcp, CodonTransformer, torch, transformers; print('imports OK')"
 "$ENV_DIR/bin/python" -m pip check

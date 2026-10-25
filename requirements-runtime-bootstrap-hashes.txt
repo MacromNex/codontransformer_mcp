@@ -1,0 +1,8 @@
+# Generated from requirements-runtime-bootstrap.txt with SHA-256 wheel hashes.
+# Regenerate with scripts/generate_hash_lock.py after lock updates.
+pip==25.3 \
+    --hash=sha256:9655943313a94722b7774661c21049070f6bbb0a1516bf02f7c8d5d9201514cd
+setuptools==70.3.0 \
+    --hash=sha256:fe384da74336c398e0d956d1cae0669bc02eed936cdb1d49b57de1990dc11ffc
+wheel==0.48.0 \
+    --hash=sha256:3217dcc807155e45db462d7ef2431f5ddda0d7273b700d05a67b271ceb1287ab

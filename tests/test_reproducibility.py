@@ -78,11 +78,10 @@ def test_quick_setup_uses_locked_requirements_and_bootstraps_without_system_venv
     )
 
     assert syntax.returncode == 0, syntax.stderr
-    assert "requirements-lock.txt" in script
+    assert "requirements-lock-hashes.txt" in script
+    assert "requirements-runtime-bootstrap-hashes.txt" in script
+    assert "--require-hashes" in script
     assert "--no-deps" in script
-    assert "pip==25.3" in script
-    assert "setuptools==70.3.0" in script
-    assert "wheel==0.48.0" in script
     assert "virtualenv" in script
     assert "pip check" in script
 

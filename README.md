@@ -68,7 +68,7 @@ cd codontransformer_mcp
 bash quick_setup.sh
 ```
 
-This will automatically create the environment from `requirements-lock.txt` and install all dependencies including CodonTransformer, PyTorch, and MCP framework.
+This will automatically create the environment from `requirements-lock-hashes.txt` and verify every wheel SHA-256 before installing CodonTransformer, PyTorch, and the MCP framework.
 
 ### Manual Installation (Alternative)
 
@@ -80,10 +80,26 @@ mamba create -p ./env python=3.10 pip -y
 mamba activate ./env
 
 # Install the exact tested dependency set
-python -m pip install --upgrade \
-  pip==25.3 setuptools==70.3.0 wheel==0.48.0
-python -m pip install --no-deps -r requirements-lock.txt
+python -m pip install --require-hashes --no-deps \
+  -r requirements-runtime-bootstrap-hashes.txt
+python -m pip install --require-hashes --no-deps \
+  -r requirements-lock-hashes.txt
 ```
+
+### Updating the Hash Lock
+
+After changing `requirements-lock.txt`, regenerate artifact hashes for the
+current Linux/Python 3.10 target:
+
+```bash
+python scripts/generate_hash_lock.py \
+  --requirements requirements-lock.txt \
+  --output requirements-lock-hashes.txt \
+  --download-dir /data1024/macromnex/tmp/codontransformer_mcp/hash-lock-wheels
+```
+
+The download directory must be empty. Remove the temporary wheels only after
+the regenerated lock passes a clean install.
 
 ---
 
@@ -535,7 +551,10 @@ The `configs/` directory contains configuration templates:
 # Recreate environment
 $PKG_MGR create -p ./env python=3.10 -y
 $PKG_MGR activate ./env
-pip install fastmcp loguru biopython torch transformers
+python -m pip install --require-hashes --no-deps \
+  -r requirements-runtime-bootstrap-hashes.txt
+python -m pip install --require-hashes --no-deps \
+  -r requirements-lock-hashes.txt
 ```
 
 **Problem:** Import errors or missing dependencies
