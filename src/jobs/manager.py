@@ -8,6 +8,7 @@ import os
 import re
 import signal
 import subprocess
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -41,6 +42,13 @@ class JobStatus(Enum):
     CANCELLED = "cancelled"
 
 
+TERMINAL_STATUSES = {
+    JobStatus.COMPLETED.value,
+    JobStatus.FAILED.value,
+    JobStatus.CANCELLED.value,
+}
+
+
 def _pid_alive(pid: int) -> bool:
     try:
         state = Path(f"/proc/{pid}/stat").read_text().split()[2]
@@ -50,6 +58,29 @@ def _pid_alive(pid: int) -> bool:
         pass
     try:
         os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _process_group_alive(process_group: int) -> bool:
+    """Return whether a process group has any non-zombie member."""
+    proc_root = Path("/proc")
+    if proc_root.is_dir():
+        for entry in proc_root.iterdir():
+            if not entry.name.isdigit():
+                continue
+            try:
+                fields = (entry / "stat").read_text().split()
+                if len(fields) > 4 and fields[2] != "Z" and int(fields[4]) == process_group:
+                    return True
+            except (FileNotFoundError, IndexError, OSError, ValueError):
+                continue
+        return False
+    try:
+        os.killpg(process_group, 0)
     except ProcessLookupError:
         return False
     except PermissionError:
@@ -100,7 +131,17 @@ class JobManager:
         ).resolve()
         self.jobs_dir.mkdir(parents=True, exist_ok=True)
         self._running_jobs: Dict[str, subprocess.Popen | RecoveredProcess] = {}
+        self._job_locks: Dict[str, threading.RLock] = {}
+        self._job_locks_guard = threading.Lock()
         self._reconcile_jobs()
+
+    def _job_lock(self, job_id: str) -> threading.RLock:
+        with self._job_locks_guard:
+            lock = self._job_locks.get(job_id)
+            if lock is None:
+                lock = threading.RLock()
+                self._job_locks[job_id] = lock
+            return lock
 
     def _job_dir(self, job_id: str) -> Path:
         if not isinstance(job_id, str) or not re.fullmatch(r"[0-9a-f]{8}", job_id):
@@ -134,30 +175,41 @@ class JobManager:
             if isinstance(pid, int) and self._pid_alive(pid):
                 self._running_jobs[job_id] = RecoveredProcess(pid, process_group)
                 continue
-            metadata["status"] = JobStatus.FAILED.value
-            metadata["error"] = "Process interrupted before manager restart"
-            metadata["completed_at"] = datetime.now().isoformat()
-            self._save_metadata(job_id, metadata)
-            self._write_artifact_manifest(job_id, metadata)
+            with self._job_lock(job_id):
+                metadata = self._load_metadata(job_id)
+                if not metadata or metadata.get("status") in TERMINAL_STATUSES:
+                    continue
+                metadata["status"] = JobStatus.FAILED.value
+                metadata["error"] = "Process interrupted before manager restart"
+                self._publish_terminal_locked(job_id, metadata)
 
     def _refresh_recovered(self, job_id: str):
         process = self._running_jobs.get(job_id)
         if not isinstance(process, RecoveredProcess) or process.poll() is None:
             return
-        metadata = self._load_metadata(job_id)
-        if metadata and metadata.get("status") == JobStatus.RUNNING.value:
-            artifacts = self._collect_artifacts(job_id, metadata.get("args", {}))
-            metadata["status"] = (
-                JobStatus.COMPLETED.value if artifacts else JobStatus.FAILED.value
-            )
-            if not artifacts:
-                metadata["error"] = (
-                    "Process exited after manager restart without output artifacts"
+        with self._job_lock(job_id):
+            metadata = self._load_metadata(job_id)
+            if metadata and metadata.get("status") not in TERMINAL_STATUSES:
+                artifacts = self._collect_artifacts(
+                    job_id,
+                    metadata.get("args", {}),
                 )
-            metadata["completed_at"] = datetime.now().isoformat()
-            self._save_metadata(job_id, metadata)
-            self._write_artifact_manifest(job_id, metadata, artifacts)
-        self._running_jobs.pop(job_id, None)
+                if metadata.get("cancel_requested"):
+                    metadata["status"] = JobStatus.CANCELLED.value
+                    artifacts = []
+                else:
+                    metadata["status"] = (
+                        JobStatus.COMPLETED.value
+                        if artifacts
+                        else JobStatus.FAILED.value
+                    )
+                    if not artifacts:
+                        metadata["error"] = (
+                            "Process exited after manager restart without "
+                            "output artifacts"
+                        )
+                self._publish_terminal_locked(job_id, metadata, artifacts)
+            self._running_jobs.pop(job_id, None)
 
     @staticmethod
     def _resolve_job_args(job_dir: Path, args: Dict[str, Any]) -> Dict[str, Any]:
@@ -306,6 +358,19 @@ class JobManager:
         metadata: Dict[str, Any],
         artifacts: Optional[list[Dict[str, Any]]] = None,
     ):
+        with self._job_lock(job_id):
+            return self._write_artifact_manifest_locked(
+                job_id,
+                metadata,
+                artifacts,
+            )
+
+    def _write_artifact_manifest_locked(
+        self,
+        job_id: str,
+        metadata: Dict[str, Any],
+        artifacts: Optional[list[Dict[str, Any]]] = None,
+    ):
         job_dir = self._job_dir(job_id)
         configured_provenance = metadata.get("args", {}).get(
             "provenance-output"
@@ -353,13 +418,80 @@ class JobManager:
             ),
         }
         manifest_path = job_dir / "artifact-manifest.json"
-        temporary = manifest_path.with_suffix(".json.tmp")
-        temporary.write_text(
-            json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-        )
-        temporary.replace(manifest_path)
+        self._atomic_write_json(manifest_path, manifest)
         return manifest
+
+    @staticmethod
+    def _atomic_write_json(path: Path, data: Dict[str, Any]) -> None:
+        """Atomically replace a JSON file using a unique same-directory temp."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, temporary_name = tempfile.mkstemp(
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            dir=path.parent,
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(data, handle, indent=2, ensure_ascii=False)
+                handle.write("\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temporary_name, path)
+        except Exception:
+            try:
+                os.unlink(temporary_name)
+            except FileNotFoundError:
+                pass
+            raise
+
+    def _publish_terminal_locked(
+        self,
+        job_id: str,
+        metadata: Dict[str, Any],
+        artifacts: Optional[list[Dict[str, Any]]] = None,
+    ) -> None:
+        """Publish manifest before making terminal metadata visible."""
+        metadata["completed_at"] = (
+            metadata.get("completed_at") or datetime.now().isoformat()
+        )
+        self._write_artifact_manifest_locked(job_id, metadata, artifacts)
+        self._save_metadata(job_id, metadata)
+
+    @staticmethod
+    def _terminate_process_group(
+        process: subprocess.Popen | RecoveredProcess,
+        process_group: int,
+        timeout: float = 5.0,
+    ) -> bool:
+        """Terminate every non-zombie member of a job process group."""
+        if not _process_group_alive(process_group):
+            try:
+                process.wait(timeout=0.5)
+            except (subprocess.TimeoutExpired, AttributeError):
+                pass
+            return True
+        try:
+            os.killpg(process_group, signal.SIGTERM)
+        except ProcessLookupError:
+            return True
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                process.wait(timeout=0.05)
+            except (subprocess.TimeoutExpired, AttributeError):
+                pass
+            if not _process_group_alive(process_group):
+                return True
+        try:
+            os.killpg(process_group, signal.SIGKILL)
+        except ProcessLookupError:
+            return True
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            if not _process_group_alive(process_group):
+                return True
+            time.sleep(0.02)
+        return not _process_group_alive(process_group)
 
     def submit_job(
         self,
@@ -389,6 +521,7 @@ class JobManager:
             "script": script_path,
             "args": args,
             "status": JobStatus.PENDING.value,
+            "cancel_requested": False,
             "submitted_at": datetime.now().isoformat(),
             "started_at": None,
             "completed_at": None,
@@ -409,12 +542,18 @@ class JobManager:
     def _start_job(self, job_id: str, script_path: str, args: Dict, job_dir: Path):
         """Start job execution in background thread."""
         def run_job():
-            metadata = self._load_metadata(job_id)
-            metadata["status"] = JobStatus.RUNNING.value
-            metadata["started_at"] = datetime.now().isoformat()
-            self._save_metadata(job_id, metadata)
-
+            process = None
+            metadata = {}
             try:
+                with self._job_lock(job_id):
+                    metadata = self._load_metadata(job_id)
+                    if not metadata or metadata.get("status") in TERMINAL_STATUSES:
+                        return
+                    if metadata.get("cancel_requested"):
+                        metadata["status"] = JobStatus.CANCELLED.value
+                        self._publish_terminal_locked(job_id, metadata, [])
+                        return
+
                 # Determine Python executable - prefer environment python
                 env_python = MCP_ROOT / "env" / "bin" / "python"
                 if env_python.exists():
@@ -442,47 +581,79 @@ class JobManager:
 
                 logger.info(f"Starting job {job_id}: {' '.join(cmd)}")
 
-                # Run script
                 log_file = job_dir / "job.log"
-                with open(log_file, 'w') as log:
-                    process = subprocess.Popen(
-                        cmd,
-                        stdout=log,
-                        stderr=subprocess.STDOUT,
-                        cwd=str(MCP_ROOT),
-                        env=dict(os.environ, PYTHONPATH=str(SCRIPTS_DIR)),
-                        start_new_session=True,
-                    )
+                with self._job_lock(job_id):
+                    metadata = self._load_metadata(job_id)
+                    if not metadata or metadata.get("status") in TERMINAL_STATUSES:
+                        return
+                    if metadata.get("cancel_requested"):
+                        metadata["status"] = JobStatus.CANCELLED.value
+                        self._publish_terminal_locked(job_id, metadata, [])
+                        return
+                    log_handle = open(log_file, 'w')
+                    try:
+                        process = subprocess.Popen(
+                            cmd,
+                            stdout=log_handle,
+                            stderr=subprocess.STDOUT,
+                            cwd=str(MCP_ROOT),
+                            env=dict(os.environ, PYTHONPATH=str(SCRIPTS_DIR)),
+                            start_new_session=True,
+                        )
+                    finally:
+                        log_handle.close()
                     self._running_jobs[job_id] = process
+                    metadata["status"] = JobStatus.RUNNING.value
+                    metadata["started_at"] = datetime.now().isoformat()
                     metadata["pid"] = process.pid
                     metadata["process_group"] = os.getpgid(process.pid)
                     self._save_metadata(job_id, metadata)
-                    process.wait()
 
-                # Update status
-                metadata["returncode"] = process.returncode
-                if process.returncode == 0:
-                    metadata["status"] = JobStatus.COMPLETED.value
-                    logger.info(f"Job {job_id} completed successfully")
-                else:
-                    metadata["status"] = JobStatus.FAILED.value
-                    metadata["error"] = f"Process exited with code {process.returncode}"
-                    logger.error(f"Job {job_id} failed with exit code {process.returncode}")
+                process.wait()
 
-            except Exception as e:
-                metadata["status"] = JobStatus.FAILED.value
-                metadata["error"] = str(e)
-                logger.error(f"Job {job_id} failed: {e}")
+                with self._job_lock(job_id):
+                    latest = self._load_metadata(job_id) or metadata
+                    if latest.get("status") in TERMINAL_STATUSES:
+                        return
+                    latest["returncode"] = process.returncode
+                    if latest.get("cancel_requested"):
+                        latest["status"] = JobStatus.CANCELLED.value
+                        latest["error"] = None
+                        self._publish_terminal_locked(job_id, latest, [])
+                    elif process.returncode == 0:
+                        latest["status"] = JobStatus.COMPLETED.value
+                        logger.info(f"Job {job_id} completed successfully")
+                        self._publish_terminal_locked(job_id, latest)
+                    else:
+                        latest["status"] = JobStatus.FAILED.value
+                        latest["error"] = (
+                            f"Process exited with code {process.returncode}"
+                        )
+                        logger.error(
+                            f"Job {job_id} failed with exit code "
+                            f"{process.returncode}"
+                        )
+                        self._publish_terminal_locked(job_id, latest)
+
+            except Exception as exc:
+                logger.error(f"Job {job_id} failed: {exc}")
+                with self._job_lock(job_id):
+                    latest = self._load_metadata(job_id) or metadata
+                    if latest.get("status") not in TERMINAL_STATUSES:
+                        latest["status"] = JobStatus.FAILED.value
+                        latest["error"] = str(exc)
+                        try:
+                            self._publish_terminal_locked(job_id, latest)
+                        except Exception as publish_exc:
+                            latest["error"] = (
+                                f"{exc}; artifact publication failed: "
+                                f"{publish_exc}"
+                            )
+                            self._save_metadata(job_id, latest)
 
             finally:
-                latest = self._load_metadata(job_id)
-                if latest and latest.get("status") == JobStatus.CANCELLED.value:
-                    metadata = latest
-                else:
-                    metadata["completed_at"] = datetime.now().isoformat()
-                    self._save_metadata(job_id, metadata)
-                    self._write_artifact_manifest(job_id, metadata)
-                self._running_jobs.pop(job_id, None)
+                with self._job_lock(job_id):
+                    self._running_jobs.pop(job_id, None)
 
         thread = threading.Thread(target=run_job, daemon=True)
         thread.start()
@@ -647,43 +818,83 @@ class JobManager:
             self._job_dir(job_id)
         except ValueError as exc:
             return {"status": "error", "error": str(exc)}
-        if job_id in self._running_jobs:
-            try:
-                process = self._running_jobs[job_id]
-                process.terminate()
-                # Wait a bit for graceful termination
-                try:
-                    process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait()
-
-                metadata = self._load_metadata(job_id)
-                if metadata:
-                    metadata["status"] = JobStatus.CANCELLED.value
-                    metadata["completed_at"] = datetime.now().isoformat()
-                    self._save_metadata(job_id, metadata)
-                    self._write_artifact_manifest(job_id, metadata)
-                self._running_jobs.pop(job_id, None)
-
-                return {"status": "success", "message": f"Job {job_id} cancelled"}
-            except Exception as e:
-                return {"status": "error", "error": f"Error cancelling job: {e}"}
-
-        # Check if job exists but isn't running
-        metadata = self._load_metadata(job_id)
-        if metadata:
+        lock = self._job_lock(job_id)
+        with lock:
+            metadata = self._load_metadata(job_id)
+            if not metadata:
+                return {"status": "error", "error": f"Job {job_id} not found"}
             current_status = metadata.get("status")
-            if current_status in [JobStatus.PENDING.value]:
+            if current_status == JobStatus.CANCELLED.value:
+                return {
+                    "status": "success",
+                    "message": f"Job {job_id} cancelled",
+                }
+            if current_status in TERMINAL_STATUSES:
+                return {
+                    "status": "error",
+                    "error": (
+                        f"Job {job_id} cannot be cancelled "
+                        f"(status: {current_status})"
+                    ),
+                }
+            metadata["cancel_requested"] = True
+            self._save_metadata(job_id, metadata)
+            process = self._running_jobs.get(job_id)
+            process_group = metadata.get("process_group") or metadata.get("pid")
+            if current_status == JobStatus.PENDING.value and process is None:
                 metadata["status"] = JobStatus.CANCELLED.value
-                metadata["completed_at"] = datetime.now().isoformat()
-                self._save_metadata(job_id, metadata)
-                self._write_artifact_manifest(job_id, metadata)
-                return {"status": "success", "message": f"Job {job_id} cancelled"}
-            else:
-                return {"status": "error", "error": f"Job {job_id} cannot be cancelled (status: {current_status})"}
+                metadata["error"] = None
+                self._publish_terminal_locked(job_id, metadata, [])
+                self._running_jobs.pop(job_id, None)
+                return {
+                    "status": "success",
+                    "message": f"Job {job_id} cancelled",
+                }
+            if process is None or not isinstance(process_group, int):
+                return {
+                    "status": "error",
+                    "error": (
+                        f"Error cancelling job: no registered process group "
+                        f"for {job_id}"
+                    ),
+                }
 
-        return {"status": "error", "error": f"Job {job_id} not found"}
+        terminated = self._terminate_process_group(process, process_group)
+        with lock:
+            metadata = self._load_metadata(job_id) or metadata
+            if metadata.get("status") == JobStatus.CANCELLED.value:
+                self._running_jobs.pop(job_id, None)
+                return {
+                    "status": "success",
+                    "message": f"Job {job_id} cancelled",
+                }
+            if metadata.get("status") in TERMINAL_STATUSES:
+                return {
+                    "status": "error",
+                    "error": (
+                        f"Job {job_id} cannot be cancelled "
+                        f"(status: {metadata['status']})"
+                    ),
+                }
+            if not terminated:
+                metadata["status"] = JobStatus.FAILED.value
+                metadata["error"] = (
+                    "Cancellation failed to terminate the entire process group"
+                )
+                self._publish_terminal_locked(job_id, metadata, [])
+                self._running_jobs.pop(job_id, None)
+                return {
+                    "status": "error",
+                    "error": metadata["error"],
+                }
+            metadata["status"] = JobStatus.CANCELLED.value
+            metadata["error"] = None
+            self._publish_terminal_locked(job_id, metadata, [])
+            self._running_jobs.pop(job_id, None)
+            return {
+                "status": "success",
+                "message": f"Job {job_id} cancelled",
+            }
 
     def list_jobs(self, status: Optional[str] = None) -> Dict[str, Any]:
         """List all jobs, optionally filtered by status."""
@@ -712,12 +923,8 @@ class JobManager:
     def _save_metadata(self, job_id: str, metadata: Dict):
         """Save job metadata to disk."""
         meta_file = self._job_dir(job_id) / "metadata.json"
-        meta_file.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            with open(meta_file, 'w') as f:
-                json.dump(metadata, f, indent=2)
-        except Exception as e:
-            logger.error(f"Error saving metadata for job {job_id}: {e}")
+        with self._job_lock(job_id):
+            self._atomic_write_json(meta_file, metadata)
 
     def _load_metadata(self, job_id: str) -> Optional[Dict]:
         """Load job metadata from disk."""
