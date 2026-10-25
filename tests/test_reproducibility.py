@@ -5,6 +5,7 @@ from __future__ import annotations
 import concurrent.futures
 import hashlib
 import importlib
+import json
 import os
 import re
 import subprocess
@@ -21,9 +22,36 @@ ROOT = Path(__file__).resolve().parents[1]
 REQUIREMENTS = ROOT / "requirements.txt"
 REQUIREMENTS_LOCK = ROOT / "requirements-lock.txt"
 QUICK_SETUP = ROOT / "quick_setup.sh"
+MODEL_SNAPSHOT_MANIFEST = ROOT / "configs" / "model_snapshot_manifest.json"
 MODEL_REVISION = "9744dcc920d813066391fc828d7a590207f148e8"
 MODEL_SHA256 = "23994e1e7324e78c9d9da71040e8677c0a635287cf1c7c9ea5096b7eadc44dfd"
 MODEL_SIZE = 358342232
+MODEL_SNAPSHOT_FILES = {
+    "config.json": {
+        "size": 786,
+        "sha256": "669ad8f2f97469569e67d43ce47049a5423d01e3c064d9426985035008ac49e7",
+    },
+    "generation_config.json": {
+        "size": 139,
+        "sha256": "b9b2aa8011a700847d8956b689b9fe4b2689d86e396830f0c3b139d1110a495a",
+    },
+    "model.safetensors": {
+        "size": MODEL_SIZE,
+        "sha256": MODEL_SHA256,
+    },
+    "special_tokens_map.json": {
+        "size": 182,
+        "sha256": "e4a7a265361e1a1cf7986b728af2b14a3816a9b25c5e06465fc048e703263e09",
+    },
+    "tokenizer.json": {
+        "size": 4444,
+        "sha256": "ed67da0846097c8ea4425c4b84fb31c18cbfb52fde30813109a0d8d32a40217b",
+    },
+    "tokenizer_config.json": {
+        "size": 1238,
+        "sha256": "ca1eac71db28162f532126ada424f0e0a9c7bd8010e76dbceb4a4e29f89dc818",
+    },
+}
 ALT_REVISION = "a" * 40
 SECOND_REVISION = "b" * 40
 PRODUCER_MODULES = (
@@ -118,6 +146,15 @@ def test_model_constants_are_pinned():
     assert getattr(codon_prediction, "MODEL_SIZE_BYTES", None) == MODEL_SIZE
 
 
+def test_semantic_model_snapshot_manifest_is_pinned():
+    assert MODEL_SNAPSHOT_MANIFEST.is_file()
+    data = json.loads(MODEL_SNAPSHOT_MANIFEST.read_text(encoding="utf-8"))
+
+    assert data["repo_id"] == "adibvafa/CodonTransformer"
+    assert data["revision"] == MODEL_REVISION
+    assert data["files"] == MODEL_SNAPSHOT_FILES
+
+
 def test_verified_snapshot_accepts_matching_digest(tmp_path, monkeypatch):
     model_path = tmp_path / "model.safetensors"
     model_path.write_bytes(b"verified-model")
@@ -145,6 +182,150 @@ def test_verified_snapshot_accepts_matching_digest(tmp_path, monkeypatch):
     assert provenance["revision"] == ALT_REVISION
     assert provenance["sha256"] == digest
     assert provenance["verified"] is True
+
+
+def test_verified_snapshot_rejects_tampered_semantic_file(
+    tmp_path, monkeypatch
+):
+    model_path = tmp_path / "model.safetensors"
+    model_path.write_bytes(b"verified-model")
+    model_sha256 = hashlib.sha256(model_path.read_bytes()).hexdigest()
+    config_path = tmp_path / "config.json"
+    config_path.write_text('{"model_type": "big_bird"}', encoding="utf-8")
+    config_sha256 = hashlib.sha256(config_path.read_bytes()).hexdigest()
+    config_path.write_text('{"model_type": "tampered"}', encoding="utf-8")
+    monkeypatch.setattr(
+        codon_prediction,
+        "snapshot_download",
+        lambda **kwargs: str(tmp_path),
+        raising=False,
+    )
+
+    with pytest.raises(ValueError, match="config.json checksum mismatch"):
+        codon_prediction.resolve_verified_model_snapshot(
+            {
+                "name": "example/CodonTransformer",
+                "revision": ALT_REVISION,
+                "sha256": model_sha256,
+                "size_bytes": model_path.stat().st_size,
+                "cache_dir": str(tmp_path),
+                "files": {
+                    "model.safetensors": {
+                        "size": model_path.stat().st_size,
+                        "sha256": model_sha256,
+                    },
+                    "config.json": {
+                        "size": config_path.stat().st_size,
+                        "sha256": config_sha256,
+                    },
+                },
+            }
+        )
+
+
+def test_verified_snapshot_rejects_missing_semantic_file(
+    tmp_path, monkeypatch
+):
+    model_path = tmp_path / "model.safetensors"
+    model_path.write_bytes(b"verified-model")
+    model_sha256 = hashlib.sha256(model_path.read_bytes()).hexdigest()
+    monkeypatch.setattr(
+        codon_prediction,
+        "snapshot_download",
+        lambda **kwargs: str(tmp_path),
+        raising=False,
+    )
+
+    with pytest.raises(ValueError, match="Missing model snapshot file"):
+        codon_prediction.resolve_verified_model_snapshot(
+            {
+                "name": "example/CodonTransformer",
+                "revision": ALT_REVISION,
+                "sha256": model_sha256,
+                "size_bytes": model_path.stat().st_size,
+                "cache_dir": str(tmp_path),
+                "files": {
+                    "tokenizer.json": {
+                        "size": 1,
+                        "sha256": "0" * 64,
+                    }
+                },
+            }
+        )
+
+
+def test_verified_snapshot_rejects_unsafe_manifest_path(
+    tmp_path, monkeypatch
+):
+    model_path = tmp_path / "model.safetensors"
+    model_path.write_bytes(b"verified-model")
+    model_sha256 = hashlib.sha256(model_path.read_bytes()).hexdigest()
+    monkeypatch.setattr(
+        codon_prediction,
+        "snapshot_download",
+        lambda **kwargs: str(tmp_path),
+        raising=False,
+    )
+
+    with pytest.raises(ValueError, match="Unsafe model snapshot path"):
+        codon_prediction.resolve_verified_model_snapshot(
+            {
+                "name": "example/CodonTransformer",
+                "revision": ALT_REVISION,
+                "sha256": model_sha256,
+                "size_bytes": model_path.stat().st_size,
+                "cache_dir": str(tmp_path),
+                "files": {
+                    "../escape": {
+                        "size": 1,
+                        "sha256": "0" * 64,
+                    }
+                },
+            }
+        )
+
+
+def test_verified_snapshot_provenance_lists_semantic_files(
+    tmp_path, monkeypatch
+):
+    model_path = tmp_path / "model.safetensors"
+    model_path.write_bytes(b"verified-model")
+    model_sha256 = hashlib.sha256(model_path.read_bytes()).hexdigest()
+    config_path = tmp_path / "config.json"
+    config_path.write_text('{"model_type": "big_bird"}', encoding="utf-8")
+    config_sha256 = hashlib.sha256(config_path.read_bytes()).hexdigest()
+    monkeypatch.setattr(
+        codon_prediction,
+        "snapshot_download",
+        lambda **kwargs: str(tmp_path),
+        raising=False,
+    )
+    expected_files = {
+        "model.safetensors": {
+            "size": model_path.stat().st_size,
+            "sha256": model_sha256,
+        },
+        "config.json": {
+            "size": config_path.stat().st_size,
+            "sha256": config_sha256,
+        },
+    }
+
+    codon_prediction.resolve_verified_model_snapshot(
+        {
+            "name": "example/CodonTransformer",
+            "revision": ALT_REVISION,
+            "sha256": model_sha256,
+            "size_bytes": model_path.stat().st_size,
+            "cache_dir": str(tmp_path),
+            "files": expected_files,
+        }
+    )
+
+    provenance = codon_prediction.get_model_provenance()
+    assert provenance["files"] == {
+        path: expected["sha256"] for path, expected in expected_files.items()
+    }
 
 
 def test_verified_snapshot_rejects_tampered_digest(tmp_path, monkeypatch):
@@ -660,6 +841,11 @@ def test_producer_passes_pinned_model_config_and_returns_provenance(
         return object(), object()
 
     monkeypatch.setattr(module, "load_model_and_tokenizer", fake_loader)
+    monkeypatch.setattr(
+        module.torch.cuda,
+        "is_available",
+        lambda: False,
+    )
     monkeypatch.setattr(
         module,
         "predict_dna_sequence_wrapper",

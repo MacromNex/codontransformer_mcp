@@ -21,6 +21,9 @@ MODEL_ID = "adibvafa/CodonTransformer"
 MODEL_REVISION = "9744dcc920d813066391fc828d7a590207f148e8"
 MODEL_SHA256 = "23994e1e7324e78c9d9da71040e8677c0a635287cf1c7c9ea5096b7eadc44dfd"
 MODEL_SIZE_BYTES = 358342232
+MODEL_SNAPSHOT_MANIFEST = (
+    Path(__file__).resolve().parents[2] / "configs" / "model_snapshot_manifest.json"
+)
 DEFAULT_MODEL_CACHE_DIR = (
     Path(__file__).resolve().parents[2] / ".cache" / "huggingface" / "hub"
 )
@@ -118,6 +121,82 @@ def _resolve_model_cache_dir(model_config: Dict[str, Any]) -> Path:
     return DEFAULT_MODEL_CACHE_DIR
 
 
+def _load_default_snapshot_files() -> Dict[str, Dict[str, Any]]:
+    if not MODEL_SNAPSHOT_MANIFEST.is_file():
+        raise FileNotFoundError(
+            f"Model snapshot manifest not found: {MODEL_SNAPSHOT_MANIFEST}"
+        )
+    data = json.loads(MODEL_SNAPSHOT_MANIFEST.read_text(encoding="utf-8"))
+    if (
+        data.get("repo_id") != MODEL_ID
+        or data.get("revision") != MODEL_REVISION
+        or not isinstance(data.get("files"), dict)
+    ):
+        raise ValueError("Invalid default model snapshot manifest")
+    return data["files"]
+
+
+def _safe_snapshot_path(snapshot: Path, relative_path: str) -> Path:
+    path = Path(relative_path)
+    if (
+        not relative_path
+        or path.is_absolute()
+        or "\\" in relative_path
+        or any(part in {"", ".", ".."} for part in path.parts)
+    ):
+        raise ValueError(f"Unsafe model snapshot path: {relative_path}")
+    return snapshot / path
+
+
+def _verify_snapshot_files(
+    snapshot: Path,
+    expected_files: Dict[str, Dict[str, Any]],
+    cache_dir: Path,
+) -> Dict[str, str]:
+    snapshot = snapshot.resolve()
+    cache_dir = cache_dir.resolve()
+    if not snapshot.is_relative_to(cache_dir):
+        raise ValueError(
+            f"Model snapshot is outside configured cache: {snapshot}"
+        )
+    verified = {}
+    for relative_path, expected in expected_files.items():
+        if not isinstance(expected, dict):
+            raise ValueError(
+                f"Invalid model snapshot entry: {relative_path}"
+            )
+        expected_size = expected.get("size")
+        expected_sha256 = expected.get("sha256")
+        if (
+            isinstance(expected_size, bool)
+            or not isinstance(expected_size, int)
+            or expected_size < 0
+            or not re.fullmatch(r"[0-9a-f]{64}", str(expected_sha256 or ""))
+        ):
+            raise ValueError(
+                f"Invalid model snapshot entry: {relative_path}"
+            )
+        file_path = _safe_snapshot_path(snapshot, relative_path)
+        if not file_path.is_file():
+            raise ValueError(f"Missing model snapshot file: {relative_path}")
+        if not file_path.resolve().is_relative_to(cache_dir):
+            raise ValueError(f"Unsafe model snapshot path: {relative_path}")
+        actual_size = file_path.stat().st_size
+        if actual_size != expected_size:
+            raise ValueError(
+                f"{relative_path} size mismatch: "
+                f"expected {expected_size}, got {actual_size}"
+            )
+        actual_sha256 = _sha256_file(file_path)
+        if actual_sha256 != expected_sha256:
+            raise ValueError(
+                f"{relative_path} checksum mismatch: "
+                f"expected {expected_sha256}, got {actual_sha256}"
+            )
+        verified[relative_path] = actual_sha256
+    return verified
+
+
 def resolve_verified_model_snapshot(
     model_config: Optional[Dict[str, Any]] = None,
 ) -> Path:
@@ -134,6 +213,13 @@ def resolve_verified_model_snapshot(
         )
     cache_dir = _resolve_model_cache_dir(config)
     os.environ.setdefault("HF_XET_CACHE", str(cache_dir.parent / "xet"))
+    expected_files = config.get("files")
+    if expected_files is None and (
+        repo_id == MODEL_ID and revision == MODEL_REVISION
+    ):
+        expected_files = _load_default_snapshot_files()
+    if expected_files is not None and not isinstance(expected_files, dict):
+        raise ValueError("Model snapshot files must be a mapping")
 
     snapshot = Path(
         snapshot_download(
@@ -147,12 +233,19 @@ def resolve_verified_model_snapshot(
     if not model_path.is_file():
         raise FileNotFoundError(f"model.safetensors not found in {snapshot}")
 
+    verified_files = (
+        _verify_snapshot_files(snapshot, expected_files, cache_dir)
+        if expected_files is not None
+        else {}
+    )
     actual_size = model_path.stat().st_size
     if expected_size and actual_size != expected_size:
         raise ValueError(
             f"Model size mismatch: expected {expected_size}, got {actual_size}"
         )
-    actual_sha256 = _sha256_file(model_path)
+    actual_sha256 = verified_files.get("model.safetensors") or _sha256_file(
+        model_path
+    )
     if expected_sha256 and actual_sha256.lower() != expected_sha256.lower():
         raise ValueError(
             "Model checksum mismatch: "
@@ -167,6 +260,7 @@ def resolve_verified_model_snapshot(
             "size_bytes": actual_size,
             "snapshot_path": str(snapshot),
             "cache_dir": str(cache_dir),
+            "files": verified_files,
             "verified": True,
         }
     )
@@ -185,6 +279,7 @@ def get_model_provenance() -> Dict[str, Any]:
         "size_bytes": MODEL_SIZE_BYTES,
         "snapshot_path": None,
         "cache_dir": str(DEFAULT_MODEL_CACHE_DIR),
+        "files": {},
         "verified": False,
     }
 
