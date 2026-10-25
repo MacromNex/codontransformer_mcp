@@ -8,8 +8,11 @@ to minimize repo dependencies while maintaining functionality.
 import sys
 import os
 import hashlib
+import importlib.metadata
+import importlib.util
 import json
 import re
+import subprocess
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Union, List, Dict, Any, Optional
@@ -24,12 +27,19 @@ MODEL_SIZE_BYTES = 358342232
 MODEL_SNAPSHOT_MANIFEST = (
     Path(__file__).resolve().parents[2] / "configs" / "model_snapshot_manifest.json"
 )
+LOCAL_REPO_PATH = (
+    Path(__file__).resolve().parents[2] / "repo" / "CodonTransformer"
+)
+ALLOW_LOCAL_REPO_ENV = "CODONTRANSFORMER_ALLOW_LOCAL_REPO"
 DEFAULT_MODEL_CACHE_DIR = (
     Path(__file__).resolve().parents[2] / ".cache" / "huggingface" / "hub"
 )
 _IMMUTABLE_REVISION = re.compile(r"^[0-9a-f]{40}$")
 _MODEL_PROVENANCE: ContextVar[Dict[str, Any]] = ContextVar(
     "codontransformer_model_provenance", default={}
+)
+_CODE_SOURCE: ContextVar[Dict[str, Any]] = ContextVar(
+    "codontransformer_code_source", default={}
 )
 _PROVENANCE_FIELDS = {
     "model_id",
@@ -38,6 +48,7 @@ _PROVENANCE_FIELDS = {
     "size_bytes",
     "snapshot_path",
     "cache_dir",
+    "code_source",
     "verified",
     "device",
 }
@@ -56,17 +67,178 @@ class DNASequencePrediction:
     predicted_dna: str
 
 
-def _ensure_repo_access():
-    """
-    Ensure CodonTransformer repository is accessible.
+def _installed_code_source(
+    local_override_requested: bool,
+    ignored_local_path: Optional[str],
+) -> Dict[str, Any]:
+    try:
+        version = importlib.metadata.version("CodonTransformer")
+    except importlib.metadata.PackageNotFoundError:
+        version = None
+    try:
+        spec = importlib.util.find_spec("CodonTransformer")
+    except (ImportError, ValueError):
+        spec = None
+    return {
+        "mode": "installed_package",
+        "version": version,
+        "path": spec.origin if spec else None,
+        "local_override_requested": local_override_requested,
+        "ignored_local_path": ignored_local_path,
+    }
 
-    This function adds the repo to Python path if needed.
-    """
-    script_dir = Path(__file__).parent
-    repo_path = script_dir.parent.parent / "repo" / "CodonTransformer"
 
-    if repo_path.exists() and str(repo_path) not in sys.path:
-        sys.path.insert(0, str(repo_path))
+def _code_source_errors(source: Any) -> List[str]:
+    if not isinstance(source, dict):
+        return ["code_source"]
+    mode = source.get("mode")
+    if mode == "installed_package":
+        errors = []
+        if not isinstance(source.get("version"), str) or not source["version"]:
+            errors.append("code_source.version")
+        if not isinstance(source.get("path"), str) or not source["path"]:
+            errors.append("code_source.path")
+        if not isinstance(source.get("local_override_requested"), bool):
+            errors.append("code_source.local_override_requested")
+        ignored = source.get("ignored_local_path")
+        if ignored is not None and not isinstance(ignored, str):
+            errors.append("code_source.ignored_local_path")
+        return errors
+    if mode == "local_override":
+        errors = []
+        if not isinstance(source.get("path"), str) or not source["path"]:
+            errors.append("code_source.path")
+        if not _IMMUTABLE_REVISION.fullmatch(str(source.get("commit") or "")):
+            errors.append("code_source.commit")
+        if not isinstance(source.get("dirty"), bool):
+            errors.append("code_source.dirty")
+        return errors
+    return ["code_source.mode"]
+
+
+def _git_output(repo_path: Path, *args: str) -> str:
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(repo_path), *args],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
+        raise ValueError(
+            "Local CodonTransformer override must be a valid Git checkout"
+        ) from exc
+    if result.returncode != 0:
+        raise ValueError(
+            "Local CodonTransformer override must be a valid Git checkout"
+        )
+    return result.stdout.strip()
+
+
+def _local_code_source(repo_path: Path) -> Dict[str, Any]:
+    top_level = Path(_git_output(repo_path, "rev-parse", "--show-toplevel")).resolve()
+    if top_level != repo_path:
+        raise ValueError(
+            "Local CodonTransformer override must be its own Git checkout"
+        )
+    commit = _git_output(repo_path, "rev-parse", "HEAD")
+    if not _IMMUTABLE_REVISION.fullmatch(commit):
+        raise ValueError(
+            "Local CodonTransformer override has an invalid Git commit"
+        )
+    dirty = bool(_git_output(repo_path, "status", "--porcelain"))
+    spec = importlib.util.find_spec("CodonTransformer")
+    module_path = Path(spec.origin).resolve() if spec and spec.origin else None
+    if module_path is None or not module_path.is_relative_to(repo_path):
+        raise ValueError(
+            "Enabled local checkout does not provide the CodonTransformer package"
+        )
+    return {
+        "mode": "local_override",
+        "path": str(repo_path),
+        "module_path": str(module_path),
+        "commit": commit,
+        "dirty": dirty,
+    }
+
+
+def _loaded_codon_modules() -> Dict[str, Any]:
+    return {
+        name: module
+        for name, module in list(sys.modules.items())
+        if name == "CodonTransformer" or name.startswith("CodonTransformer.")
+    }
+
+
+def _purge_codon_modules() -> None:
+    for name in _loaded_codon_modules():
+        sys.modules.pop(name, None)
+
+
+def _module_is_under(module: Any, root: Path) -> bool:
+    origin = getattr(module, "__file__", None)
+    if not origin:
+        return False
+    try:
+        return Path(origin).resolve().is_relative_to(root)
+    except OSError:
+        return False
+
+
+def _ensure_repo_access() -> Dict[str, Any]:
+    """Select installed code or an explicitly enabled local checkout."""
+    repo_path = Path(LOCAL_REPO_PATH).resolve()
+    sys.path[:] = [
+        entry
+        for entry in sys.path
+        if not entry
+        or Path(entry).resolve() != repo_path
+    ]
+
+    allow_local = os.environ.get(ALLOW_LOCAL_REPO_ENV) == "1"
+    loaded = _loaded_codon_modules()
+    if allow_local:
+        if not repo_path.is_dir():
+            raise ValueError(
+                f"Local CodonTransformer override not found: {repo_path}"
+            )
+        if any(not _module_is_under(module, repo_path) for module in loaded.values()):
+            _purge_codon_modules()
+        if str(repo_path) not in sys.path:
+            sys.path.insert(0, str(repo_path))
+        importlib.invalidate_caches()
+        try:
+            source = _local_code_source(repo_path)
+        except Exception:
+            sys.path[:] = [
+                entry
+                for entry in sys.path
+                if not entry
+                or Path(entry).resolve() != repo_path
+            ]
+            raise
+    else:
+        if any(_module_is_under(module, repo_path) for module in loaded.values()):
+            _purge_codon_modules()
+        importlib.invalidate_caches()
+        source = _installed_code_source(
+            local_override_requested=repo_path.is_dir(),
+            ignored_local_path=str(repo_path) if repo_path.is_dir() else None,
+        )
+    _CODE_SOURCE.set(source)
+    return dict(source)
+
+
+def get_code_source() -> Dict[str, Any]:
+    """Return the selected CodonTransformer implementation source."""
+    source = _CODE_SOURCE.get()
+    if source:
+        return dict(source)
+    repo_path = Path(LOCAL_REPO_PATH).resolve()
+    return _installed_code_source(
+        local_override_requested=repo_path.is_dir(),
+        ignored_local_path=str(repo_path) if repo_path.is_dir() else None,
+    )
 
 
 def _sha256_file(path: Path) -> str:
@@ -102,6 +274,7 @@ def _provenance_errors(provenance: Dict[str, Any]) -> List[str]:
             errors.append(field)
     if provenance["verified"] is not True:
         errors.append("verified")
+    errors.extend(_code_source_errors(provenance["code_source"]))
     return sorted(set(errors))
 
 
@@ -261,6 +434,7 @@ def resolve_verified_model_snapshot(
             "snapshot_path": str(snapshot),
             "cache_dir": str(cache_dir),
             "files": verified_files,
+            "code_source": get_code_source(),
             "verified": True,
         }
     )
@@ -280,6 +454,7 @@ def get_model_provenance() -> Dict[str, Any]:
         "snapshot_path": None,
         "cache_dir": str(DEFAULT_MODEL_CACHE_DIR),
         "files": {},
+        "code_source": get_code_source(),
         "verified": False,
     }
 

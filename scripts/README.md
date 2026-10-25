@@ -33,10 +33,11 @@ All scripts use a common library in `scripts/lib/`:
 ```bash
 # Activate environment
 mamba activate ./env  # or: conda activate ./env
-
-# Ensure repo is available (scripts use lazy loading)
-ls repo/CodonTransformer/  # Should exist
 ```
+
+The scripts use the installed CodonTransformer package by default. A local
+checkout at `repo/CodonTransformer` is ignored unless explicitly enabled with
+`CODONTRANSFORMER_ALLOW_LOCAL_REPO=1`.
 
 ### Single Sequence Optimization
 
@@ -197,13 +198,11 @@ def optimize_single_sequence(
 - `matplotlib`, `seaborn` - For plotting in organism comparison
 - `tqdm` - Progress bars (scripts work without it)
 
-### Repository Dependency
-All scripts require access to the CodonTransformer repository at `repo/CodonTransformer/` for:
-- Model loading functionality
-- CodonTransformer prediction functions
-- Organism mappings and utilities
-
-The scripts use lazy loading and path management to minimize the impact of this dependency.
+### Code Source
+The default source is the installed CodonTransformer package. An explicit
+`CODONTRANSFORMER_ALLOW_LOCAL_REPO=1` enables the local Git checkout for model
+loading, prediction functions and organism mappings. Provenance records the
+selected source and local Git commit.
 
 ## Error Handling
 

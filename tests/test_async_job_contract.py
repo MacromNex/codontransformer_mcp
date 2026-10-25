@@ -31,7 +31,7 @@ parser.add_argument("--output")
 parser.add_argument("--provenance-output")
 parser.add_argument(
     "--provenance-mode",
-    choices=["valid", "invalid", "missing", "binary"],
+    choices=["valid", "invalid", "missing", "binary", "no-code-source"],
     default="valid",
 )
 parser.add_argument("--sleep", type=float, default=0)
@@ -63,9 +63,18 @@ if args.provenance_output and args.provenance_mode != "missing":
         "cache_dir": "/data1024/cache",
         "verified": True,
         "device": "cpu",
+        "code_source": {
+            "mode": "installed_package",
+            "version": "1.6.7",
+            "path": "/venv/site-packages/CodonTransformer/__init__.py",
+            "local_override_requested": False,
+            "ignored_local_path": None,
+        },
     }
     if args.provenance_mode == "invalid":
         data.pop("cache_dir")
+    if args.provenance_mode == "no-code-source":
+        data.pop("code_source")
     provenance.write_text(json.dumps(data))
 print("fake job complete", flush=True)
 """
@@ -223,6 +232,28 @@ def test_job_rejects_non_utf8_provenance(tmp_path):
     assert terminal["status"] == "completed"
     assert result["status"] == "error"
     assert "provenance" in result["error"].lower()
+
+
+def test_job_rejects_provenance_without_code_source(tmp_path):
+    script = tmp_path / "fake_job.py"
+    script.write_text(FAKE_JOB, encoding="utf-8")
+    manager = JobManager(jobs_dir=tmp_path / "jobs")
+
+    submitted = manager.submit_job(
+        str(script),
+        {
+            "output": "@JOB_DIR@/result.json",
+            "provenance-output": "@JOB_DIR@/model-provenance.json",
+            "provenance-mode": "no-code-source",
+        },
+        job_name="missing-code-source",
+    )
+    terminal = wait_terminal(manager, submitted["job_id"])
+    result = manager.get_job_result(submitted["job_id"])
+
+    assert terminal["status"] == "completed"
+    assert result["status"] == "error"
+    assert "code_source" in result["error"]
 
 
 def test_no_manifest_fallback_does_not_bypass_requested_provenance(tmp_path):

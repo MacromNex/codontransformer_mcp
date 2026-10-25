@@ -101,6 +101,20 @@ python scripts/generate_hash_lock.py \
 The download directory must be empty. Remove the temporary wheels only after
 the regenerated lock passes a clean install.
 
+### Local CodonTransformer Checkout
+
+By default, the application uses the installed CodonTransformer package. A
+checkout at `repo/CodonTransformer` is ignored unless explicitly enabled:
+
+```bash
+export CODONTRANSFORMER_ALLOW_LOCAL_REPO=1
+```
+
+Only the exact value `1` enables the override. The directory must be its own
+valid Git checkout. Model provenance records the selected path, Git commit and
+whether the checkout is dirty. Unset the variable and restart the server to
+return to the installed package.
+
 ---
 
 ## Local Usage (Scripts)

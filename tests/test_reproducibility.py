@@ -691,6 +691,24 @@ def test_write_model_provenance_rejects_incomplete_schema(tmp_path):
         )
 
 
+def test_write_model_provenance_rejects_missing_code_source(tmp_path):
+    with pytest.raises(ValueError, match="code_source"):
+        codon_prediction.write_model_provenance(
+            tmp_path / "provenance.json",
+            {
+                "model_id": "example/CodonTransformer",
+                "revision": ALT_REVISION,
+                "sha256": MODEL_SHA256,
+                "size_bytes": MODEL_SIZE,
+                "snapshot_path": str(tmp_path),
+                "cache_dir": str(tmp_path),
+                "files": {"model.safetensors": MODEL_SHA256},
+                "verified": True,
+                "device": "cpu",
+            },
+        )
+
+
 def test_documented_code_does_not_load_mutable_default_model():
     mutable_load = re.compile(
         r"""from_pretrained\(\s*["']adibvafa/CodonTransformer["']"""

@@ -233,6 +233,7 @@ class JobManager:
             "size_bytes",
             "snapshot_path",
             "cache_dir",
+            "code_source",
             "verified",
             "device",
         }
@@ -256,6 +257,41 @@ class JobManager:
         for field in ("model_id", "snapshot_path", "cache_dir", "device"):
             if not isinstance(provenance[field], str) or not provenance[field]:
                 errors.append(field)
+        code_source = provenance["code_source"]
+        if not isinstance(code_source, dict):
+            errors.append("code_source")
+        elif code_source.get("mode") == "installed_package":
+            if (
+                not isinstance(code_source.get("version"), str)
+                or not code_source["version"]
+            ):
+                errors.append("code_source.version")
+            if (
+                not isinstance(code_source.get("path"), str)
+                or not code_source["path"]
+            ):
+                errors.append("code_source.path")
+            if not isinstance(
+                code_source.get("local_override_requested"), bool
+            ):
+                errors.append("code_source.local_override_requested")
+            ignored = code_source.get("ignored_local_path")
+            if ignored is not None and not isinstance(ignored, str):
+                errors.append("code_source.ignored_local_path")
+        elif code_source.get("mode") == "local_override":
+            if (
+                not isinstance(code_source.get("path"), str)
+                or not code_source["path"]
+            ):
+                errors.append("code_source.path")
+            if not re.fullmatch(
+                r"[0-9a-f]{40}", str(code_source.get("commit") or "")
+            ):
+                errors.append("code_source.commit")
+            if not isinstance(code_source.get("dirty"), bool):
+                errors.append("code_source.dirty")
+        else:
+            errors.append("code_source.mode")
         if provenance["verified"] is not True:
             errors.append("verified")
         if errors:
