@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from jobs.manager import JobManager
+from jobs.manager import JobManager, _process_start_ticks
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -438,6 +438,7 @@ def test_manager_recovers_and_cancels_running_job(tmp_path):
             "error": None,
             "pid": child.pid,
             "process_group": os.getpgid(child.pid),
+            "pid_start_ticks": _process_start_ticks(child.pid),
         }
         (job_dir / "metadata.json").write_text(json.dumps(metadata), encoding="utf-8")
         manager = JobManager(jobs_dir=jobs_dir)

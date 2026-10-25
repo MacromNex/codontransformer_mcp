@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from jobs.manager import JobManager
+from jobs.manager import JobManager, _process_start_ticks
 
 
 WORKER = r"""
@@ -29,12 +29,18 @@ parser.add_argument("--output", required=True)
 parser.add_argument("--started-marker", required=True)
 parser.add_argument("--spawn-child", action="store_true")
 parser.add_argument("--child-marker")
+parser.add_argument("--ignore-term-child", action="store_true")
 args = parser.parse_args()
 Path(args.started_marker).write_text("started\n", encoding="utf-8")
 if args.spawn_child:
-    child = subprocess.Popen(
-        [sys.executable, "-c", "import time; time.sleep(120)"]
-    )
+    child_code = "import time; time.sleep(120)"
+    if args.ignore_term_child:
+        child_code = (
+            "import signal, time; "
+            "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+            "time.sleep(120)"
+        )
+    child = subprocess.Popen([sys.executable, "-c", child_code])
     Path(args.child_marker).write_text(str(child.pid), encoding="utf-8")
 time.sleep(args.sleep)
 Path(args.output).write_text(json.dumps({"status": "ok"}), encoding="utf-8")
@@ -252,3 +258,200 @@ def test_completed_status_is_immediately_result_readable(manager):
     assert terminal["status"] == "completed"
     assert result["status"] == "success"
     assert result["result"]["artifacts"]
+
+
+def test_recovery_honors_cancel_request_for_dead_process(tmp_path):
+    job_id = "abcdef12"
+    job_dir = tmp_path / "jobs" / job_id
+    job_dir.mkdir(parents=True)
+    (job_dir / "metadata.json").write_text(
+        json.dumps(
+            {
+                "job_id": job_id,
+                "job_name": "recovered-cancel",
+                "script": "/does/not/exist.py",
+                "args": {},
+                "status": "running",
+                "cancel_requested": True,
+                "pid": 99999999,
+                "process_group": 99999999,
+                "pid_start_ticks": 123,
+                "submitted_at": "2026-01-01T00:00:00",
+                "started_at": "2026-01-01T00:00:01",
+                "completed_at": None,
+                "error": None,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    recovered = JobManager(jobs_dir=tmp_path / "jobs")
+
+    status = recovered.get_job_status(job_id)
+    assert status["status"] == "cancelled"
+    assert (job_dir / "artifact-manifest.json").is_file()
+
+
+def test_recovery_terminates_live_group_after_leader_exit(tmp_path):
+    child_marker = tmp_path / "child.pid"
+    leader_code = (
+        "import subprocess, sys, time; "
+        "from pathlib import Path; "
+        "child = subprocess.Popen([sys.executable, '-c', "
+        "'import time; time.sleep(120)']); "
+        "Path(sys.argv[1]).write_text(str(child.pid)); "
+        "time.sleep(0.05)"
+    )
+    leader = subprocess.Popen(
+        [sys.executable, "-c", leader_code, str(child_marker)],
+        start_new_session=True,
+    )
+    start_ticks = _process_start_ticks(leader.pid)
+    process_group = os.getpgid(leader.pid)
+    leader.wait(timeout=5)
+    assert wait_file(child_marker)
+    child_pid = int(child_marker.read_text(encoding="utf-8"))
+    try:
+        job_id = "abcdef12"
+        job_dir = tmp_path / "jobs" / job_id
+        job_dir.mkdir(parents=True)
+        (job_dir / "metadata.json").write_text(
+            json.dumps(
+                {
+                    "job_id": job_id,
+                    "job_name": "recovered-group",
+                    "script": "/does/not/exist.py",
+                    "args": {},
+                    "status": "running",
+                    "cancel_requested": True,
+                    "pid": leader.pid,
+                    "process_group": process_group,
+                    "pid_start_ticks": start_ticks,
+                    "submitted_at": "2026-01-01T00:00:00",
+                    "started_at": "2026-01-01T00:00:01",
+                    "completed_at": None,
+                    "error": None,
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        recovered = JobManager(jobs_dir=tmp_path / "jobs")
+
+        assert recovered.get_job_status(job_id)["status"] == "cancelled"
+        assert wait_dead(child_pid)
+    finally:
+        if pid_alive(child_pid):
+            try:
+                os.killpg(process_group, 9)
+            except ProcessLookupError:
+                pass
+
+
+def test_recovery_refuses_pid_identity_mismatch(tmp_path):
+    process = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"],
+        start_new_session=True,
+    )
+    try:
+        job_id = "abcdef12"
+        job_dir = tmp_path / "jobs" / job_id
+        job_dir.mkdir(parents=True)
+        actual_start = _process_start_ticks(process.pid)
+        assert actual_start is not None
+        (job_dir / "metadata.json").write_text(
+            json.dumps(
+                {
+                    "job_id": job_id,
+                    "job_name": "pid-reuse",
+                    "script": "/does/not/exist.py",
+                    "args": {},
+                    "status": "running",
+                    "cancel_requested": False,
+                    "pid": process.pid,
+                    "process_group": os.getpgid(process.pid),
+                    "pid_start_ticks": actual_start + 1,
+                    "submitted_at": "2026-01-01T00:00:00",
+                    "started_at": "2026-01-01T00:00:01",
+                    "completed_at": None,
+                    "error": None,
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        recovered = JobManager(jobs_dir=tmp_path / "jobs")
+
+        status = recovered.get_job_status(job_id)
+        assert status["status"] == "failed"
+        assert "identity mismatch" in status["error"].lower()
+        assert pid_alive(process.pid)
+    finally:
+        try:
+            os.killpg(process.pid, 9)
+        except ProcessLookupError:
+            pass
+        process.wait(timeout=5)
+
+
+def test_recovery_does_not_signal_legacy_job_without_identity(tmp_path):
+    process = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"],
+        start_new_session=True,
+    )
+    try:
+        job_id = "abcdef12"
+        job_dir = tmp_path / "jobs" / job_id
+        job_dir.mkdir(parents=True)
+        (job_dir / "metadata.json").write_text(
+            json.dumps(
+                {
+                    "job_id": job_id,
+                    "job_name": "legacy-cancel",
+                    "script": "/does/not/exist.py",
+                    "args": {},
+                    "status": "running",
+                    "cancel_requested": True,
+                    "pid": process.pid,
+                    "process_group": os.getpgid(process.pid),
+                    "submitted_at": "2026-01-01T00:00:00",
+                    "started_at": "2026-01-01T00:00:01",
+                    "completed_at": None,
+                    "error": None,
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        recovered = JobManager(jobs_dir=tmp_path / "jobs")
+
+        status = recovered.get_job_status(job_id)
+        assert status["status"] == "failed"
+        assert "legacy" in status["error"].lower()
+        assert pid_alive(process.pid)
+    finally:
+        try:
+            os.killpg(process.pid, 9)
+        except ProcessLookupError:
+            pass
+        process.wait(timeout=5)
+
+
+def test_cancel_escalates_to_sigkill_for_ignored_sigterm(manager):
+    submitted = manager.submit_job(
+        manager._test_worker,
+        {
+            **args_for(manager, sleep=10, child=True),
+            "ignore-term-child": True,
+        },
+        job_name="sigkill-escalation",
+    )
+    child_marker = manager._job_dir(submitted["job_id"]) / "child.pid"
+    assert wait_file(child_marker)
+    child_pid = int(child_marker.read_text(encoding="utf-8"))
+    time.sleep(0.5)
+
+    cancelled = manager.cancel_job(submitted["job_id"])
+
+    assert cancelled["status"] == "success"
+    assert wait_dead(child_pid, timeout=5)

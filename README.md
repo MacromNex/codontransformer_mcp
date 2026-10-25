@@ -648,7 +648,9 @@ serialized per job. A successful `cancel_job` call means the terminal
 `cancelled` state is already durable. Metadata and artifact manifests are
 written atomically, and a visible `completed` status always has a readable
 artifact manifest. Cancellation signals the complete job process group so
-child workers do not survive their parent.
+child workers do not survive their parent. Recovered jobs verify persisted
+process start identity before signaling; legacy records without that identity
+are not automatically killed.
 
 **Problem:** Job stuck in pending status
 ```bash

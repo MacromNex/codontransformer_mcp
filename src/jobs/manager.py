@@ -65,6 +65,16 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
+def _process_start_ticks(pid: int) -> int | None:
+    """Read Linux process start time used to guard against PID reuse."""
+    try:
+        raw = Path(f"/proc/{pid}/stat").read_text()
+        fields = raw.rsplit(")", 1)[1].split()
+        return int(fields[19])
+    except (FileNotFoundError, IndexError, OSError, ValueError):
+        return None
+
+
 def _process_group_alive(process_group: int) -> bool:
     """Return whether a process group has any non-zombie member."""
     proc_root = Path("/proc")
@@ -91,12 +101,24 @@ def _process_group_alive(process_group: int) -> bool:
 class RecoveredProcess:
     """Handle for a job process that outlived its originating manager."""
 
-    def __init__(self, pid: int, process_group: int):
+    def __init__(
+        self,
+        pid: int,
+        process_group: int,
+        pid_start_ticks: int | None = None,
+        identity_verified: bool = False,
+    ):
         self.pid = pid
         self.process_group = process_group
+        self.pid_start_ticks = pid_start_ticks
+        self.identity_verified = identity_verified
 
     def poll(self):
-        return None if _pid_alive(self.pid) else 0
+        return (
+            None
+            if _pid_alive(self.pid) or _process_group_alive(self.process_group)
+            else 0
+        )
 
     def terminate(self):
         try:
@@ -170,18 +192,96 @@ class JobManager:
                 JobStatus.RUNNING.value,
             }:
                 continue
-            pid = metadata.get("pid")
-            process_group = metadata.get("process_group", pid)
-            if isinstance(pid, int) and self._pid_alive(pid):
-                self._running_jobs[job_id] = RecoveredProcess(pid, process_group)
-                continue
             with self._job_lock(job_id):
                 metadata = self._load_metadata(job_id)
                 if not metadata or metadata.get("status") in TERMINAL_STATUSES:
                     continue
-                metadata["status"] = JobStatus.FAILED.value
-                metadata["error"] = "Process interrupted before manager restart"
-                self._publish_terminal_locked(job_id, metadata)
+                pid = metadata.get("pid")
+                process_group = metadata.get("process_group", pid)
+                pid_start_ticks = metadata.get("pid_start_ticks")
+                leader_alive = isinstance(pid, int) and self._pid_alive(pid)
+                group_alive = (
+                    isinstance(process_group, int)
+                    and process_group > 0
+                    and _process_group_alive(process_group)
+                )
+
+                if pid_start_ticks is None:
+                    if metadata.get("cancel_requested") and (
+                        leader_alive or group_alive
+                    ):
+                        metadata["status"] = JobStatus.FAILED.value
+                        metadata["error"] = (
+                            "Cancellation requested for a legacy job without "
+                            "verified process identity"
+                        )
+                        self._publish_terminal_locked(job_id, metadata, [])
+                    elif leader_alive or group_alive:
+                        recovered = RecoveredProcess(
+                            pid,
+                            process_group,
+                            identity_verified=False,
+                        )
+                        self._running_jobs[job_id] = recovered
+                    elif metadata.get("cancel_requested"):
+                        metadata["status"] = JobStatus.CANCELLED.value
+                        self._publish_terminal_locked(job_id, metadata, [])
+                    else:
+                        metadata["status"] = JobStatus.FAILED.value
+                        metadata["error"] = (
+                            "Process interrupted before manager restart"
+                        )
+                        self._publish_terminal_locked(job_id, metadata, [])
+                    continue
+
+                actual_start = (
+                    _process_start_ticks(pid)
+                    if isinstance(pid, int) and leader_alive
+                    else None
+                )
+                if leader_alive and actual_start != pid_start_ticks:
+                    metadata["status"] = JobStatus.FAILED.value
+                    metadata["error"] = (
+                        "Process identity mismatch during job recovery"
+                    )
+                    self._publish_terminal_locked(job_id, metadata, [])
+                    continue
+
+                if leader_alive or group_alive:
+                    recovered = RecoveredProcess(
+                        pid,
+                        process_group,
+                        pid_start_ticks=pid_start_ticks,
+                        identity_verified=True,
+                    )
+                    if metadata.get("cancel_requested"):
+                        terminated = self._terminate_process_group(
+                            recovered,
+                            process_group,
+                        )
+                        if terminated:
+                            metadata["status"] = JobStatus.CANCELLED.value
+                            metadata["error"] = None
+                        else:
+                            metadata["status"] = JobStatus.FAILED.value
+                            metadata["error"] = (
+                                "Recovery could not terminate the "
+                                "cancel-requested process group"
+                            )
+                        self._publish_terminal_locked(job_id, metadata, [])
+                    else:
+                        self._running_jobs[job_id] = recovered
+                    continue
+
+                if metadata.get("cancel_requested"):
+                    metadata["status"] = JobStatus.CANCELLED.value
+                    self._publish_terminal_locked(job_id, metadata, [])
+                else:
+                    metadata["status"] = JobStatus.FAILED.value
+                    metadata["error"] = (
+                        "Process interrupted before manager restart"
+                    )
+                    self._publish_terminal_locked(job_id, metadata, [])
 
     def _refresh_recovered(self, job_id: str):
         process = self._running_jobs.get(job_id)
@@ -437,6 +537,14 @@ class JobManager:
                 handle.flush()
                 os.fsync(handle.fileno())
             os.replace(temporary_name, path)
+            dir_fd = os.open(
+                path.parent,
+                os.O_RDONLY | getattr(os, "O_DIRECTORY", 0),
+            )
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
         except Exception:
             try:
                 os.unlink(temporary_name)
@@ -522,6 +630,7 @@ class JobManager:
             "args": args,
             "status": JobStatus.PENDING.value,
             "cancel_requested": False,
+            "pid_start_ticks": None,
             "submitted_at": datetime.now().isoformat(),
             "started_at": None,
             "completed_at": None,
@@ -607,6 +716,9 @@ class JobManager:
                     metadata["started_at"] = datetime.now().isoformat()
                     metadata["pid"] = process.pid
                     metadata["process_group"] = os.getpgid(process.pid)
+                    metadata["pid_start_ticks"] = _process_start_ticks(
+                        process.pid
+                    )
                     self._save_metadata(job_id, metadata)
 
                 process.wait()
@@ -856,6 +968,26 @@ class JobManager:
                     "error": (
                         f"Error cancelling job: no registered process group "
                         f"for {job_id}"
+                    ),
+                }
+            expected_start = metadata.get("pid_start_ticks")
+            if isinstance(process, RecoveredProcess):
+                if not process.identity_verified:
+                    return {
+                        "status": "error",
+                        "error": (
+                            "Refusing to signal a legacy recovered job "
+                            "without verified process identity"
+                        ),
+                    }
+            elif (
+                isinstance(expected_start, int)
+                and _process_start_ticks(process.pid) != expected_start
+            ):
+                return {
+                    "status": "error",
+                    "error": (
+                        "Refusing to signal a process with mismatched identity"
                     ),
                 }
 
