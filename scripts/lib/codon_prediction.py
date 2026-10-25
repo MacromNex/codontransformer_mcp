@@ -24,6 +24,7 @@ MODEL_ID = "adibvafa/CodonTransformer"
 MODEL_REVISION = "9744dcc920d813066391fc828d7a590207f148e8"
 MODEL_SHA256 = "23994e1e7324e78c9d9da71040e8677c0a635287cf1c7c9ea5096b7eadc44dfd"
 MODEL_SIZE_BYTES = 358342232
+MAX_PROTEIN_LENGTH = 2045
 MODEL_SNAPSHOT_MANIFEST = (
     Path(__file__).resolve().parents[2] / "configs" / "model_snapshot_manifest.json"
 )
@@ -65,6 +66,23 @@ class DNASequencePrediction:
     protein: str
     processed_input: str
     predicted_dna: str
+
+
+def validate_protein_input(protein: str) -> str:
+    """Normalize a protein and reject values the model would truncate."""
+    if not isinstance(protein, str) or not protein.strip():
+        raise ValueError("protein sequence is required and must not be blank")
+    normalized = "".join(protein.split()).upper()
+    residue_count = len(normalized)
+    if normalized.endswith(("*", "_")):
+        residue_count -= 1
+    if residue_count > MAX_PROTEIN_LENGTH:
+        raise ValueError(
+            "protein sequence exceeds the maximum supported length of "
+            f"{MAX_PROTEIN_LENGTH} amino acids "
+            f"(received {residue_count})"
+        )
+    return normalized
 
 
 def _installed_code_source(
@@ -521,6 +539,7 @@ def predict_dna_sequence_wrapper(
         ValueError: If parameters are invalid
     """
     _MODEL_PROVENANCE.set({})
+    protein = validate_protein_input(protein)
 
     # Ensure repo access
     _ensure_repo_access()

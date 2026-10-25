@@ -18,6 +18,7 @@ from lib.codon_prediction import (
     get_model_provenance,
     load_model_and_tokenizer,
     predict_dna_sequence_wrapper,
+    validate_protein_input,
     write_model_provenance,
 )
 from lib.io import ensure_directory
@@ -53,9 +54,10 @@ def main() -> int:
         parser.error(f"invalid --proteins-json: {exc}")
     if not isinstance(proteins, list) or not proteins:
         parser.error("--proteins-json must be a non-empty JSON list")
-    if any(not isinstance(protein, str) or not protein.strip() for protein in proteins):
-        parser.error("every protein must be a non-empty string")
-    proteins = [protein.strip() for protein in proteins]
+    try:
+        proteins = [validate_protein_input(protein) for protein in proteins]
+    except ValueError as exc:
+        parser.error(str(exc))
     if args.num_sequences < 1:
         parser.error("--num-sequences must be at least 1")
 

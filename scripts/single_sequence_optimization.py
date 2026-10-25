@@ -66,6 +66,7 @@ from lib.codon_prediction import (
     get_model_provenance,
     load_model_and_tokenizer,
     predict_dna_sequence_wrapper,
+    validate_protein_input,
 )
 
 # ==============================================================================
@@ -108,9 +109,7 @@ def run_single_sequence_optimization(
         elif key in ['attention_type']:
             config['model'][key] = value
 
-    if not isinstance(input_protein, str) or not input_protein.strip():
-        raise ValueError("protein sequence is required and must not be blank")
-    input_protein = input_protein.strip()
+    input_protein = validate_protein_input(input_protein)
 
     # Use organism default only when the caller omitted it.
     if not organism:

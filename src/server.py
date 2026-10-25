@@ -67,9 +67,9 @@ def _jsonable(value):
 
 
 def _validate_protein(protein: str) -> str:
-    if not isinstance(protein, str) or not protein.strip():
-        raise ValueError("protein sequence is required and must not be blank")
-    return protein.strip()
+    from lib.codon_prediction import validate_protein_input
+
+    return validate_protein_input(protein)
 
 
 def _run_sync(function, **kwargs):
@@ -696,6 +696,8 @@ def validate_protein_sequence(sequence: str) -> dict:
         Dictionary with validation results and any issues found
     """
     try:
+        from lib.codon_prediction import MAX_PROTEIN_LENGTH
+
         issues = []
         warnings = []
 
@@ -705,27 +707,38 @@ def validate_protein_sequence(sequence: str) -> dict:
         elif not isinstance(sequence, str):
             issues.append("Sequence must be a string")
         else:
+            normalized_sequence = "".join(sequence.split()).upper()
+            residue_count = len(normalized_sequence)
+            if normalized_sequence.endswith(("*", "_")):
+                residue_count -= 1
+
             # Check for valid amino acid characters
             valid_aa = set("ACDEFGHIKLMNPQRSTVWY")
-            invalid_chars = set(sequence.upper()) - valid_aa
+            invalid_chars = set(normalized_sequence) - valid_aa
             if invalid_chars:
                 issues.append(f"Invalid amino acid characters: {sorted(invalid_chars)}")
 
             # Check sequence length
-            if len(sequence) < 3:
+            if residue_count < 3:
                 warnings.append("Very short sequence (< 3 amino acids)")
-            elif len(sequence) > 1000:
+            elif residue_count > MAX_PROTEIN_LENGTH:
+                issues.append(
+                    "Sequence exceeds the maximum supported length of "
+                    f"{MAX_PROTEIN_LENGTH} amino acids "
+                    f"(received {residue_count})"
+                )
+            elif residue_count > 1000:
                 warnings.append("Very long sequence (> 1000 amino acids) - may take longer to process")
 
             # Check for ambiguous amino acids (if any were allowed)
-            ambiguous = set(sequence.upper()) & set("BXZ")
+            ambiguous = set(normalized_sequence) & set("BXZ")
             if ambiguous:
                 warnings.append(f"Ambiguous amino acid codes: {sorted(ambiguous)}")
 
         return {
             "status": "valid" if not issues else "invalid",
-            "sequence": sequence.upper() if sequence else "",
-            "length": len(sequence) if sequence else 0,
+            "sequence": normalized_sequence if sequence else "",
+            "length": residue_count if sequence else 0,
             "issues": issues,
             "warnings": warnings
         }

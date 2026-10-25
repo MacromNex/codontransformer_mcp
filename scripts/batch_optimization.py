@@ -70,6 +70,7 @@ from lib.codon_prediction import (
     get_model_provenance,
     load_model_and_tokenizer,
     predict_dna_sequence_wrapper,
+    validate_protein_input,
     write_model_provenance,
 )
 
@@ -148,6 +149,24 @@ def run_batch_optimization(
         print(f"✅ Loaded {len(df)} sequences")
         print(f"Columns: {list(df.columns)}")
 
+        validated_proteins = {}
+        validation_errors = {}
+        for idx, row in df.iterrows():
+            try:
+                validated_proteins[idx] = validate_protein_input(
+                    row['protein_sequence']
+                )
+            except ValueError as exc:
+                validation_errors[idx] = str(exc)
+                print(f"⚠️ Invalid protein at row {idx}: {exc}")
+
+        if not validated_proteins:
+            first_error = next(iter(validation_errors.values()), "no rows")
+            raise ValueError(
+                "No valid protein sequences were found; "
+                f"{len(df)} row(s) failed validation. First error: {first_error}"
+            )
+
         # Setup device
         device_config = config['model']['device']
         if device_config == "auto":
@@ -165,18 +184,14 @@ def run_batch_optimization(
         results = []
         start_time = time.time()
         processed_count = 0
-        failed_count = 0
+        failed_count = len(validation_errors)
 
         for idx, row in df.iterrows():
             try:
-                protein = row['protein_sequence']
-                organism = organism_override if organism_override else row['organism']
-
-                # Skip if protein is empty or NaN
-                if pd.isna(protein) or not protein.strip():
-                    print(f"⚠️ Skipping empty protein at row {idx}")
-                    failed_count += 1
+                if idx not in validated_proteins:
                     continue
+                protein = validated_proteins[idx]
+                organism = organism_override if organism_override else row['organism']
 
                 # Predict optimized DNA sequence
                 output = predict_dna_sequence_wrapper(
