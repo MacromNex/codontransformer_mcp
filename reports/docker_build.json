@@ -1,0 +1,35 @@
+{
+  "mcp_name": "codontransformer_mcp",
+  "image": "codontransformer_mcp:latest",
+  "image_size": "10.7GB",
+  "gpu": true,
+  "docker_args": [
+    "--gpus",
+    "all",
+    "--ipc=host"
+  ],
+  "docker_volumes": [],
+  "weights_baked": [
+    "HF adibvafa/CodonTransformer @ 9744dcc920d813066391fc828d7a590207f148e8 (model.safetensors sha256 23994e1e...dfd, ~358 MB) in /opt/hf, HF_HUB_OFFLINE=1"
+  ],
+  "smoke_test": {
+    "initialize": "pass",
+    "tools_list": 16,
+    "sync_call": {
+      "tool": "optimize_single_sequence",
+      "result": "pass",
+      "evidence": "\"predicted_dna\": \"ATGGCTCTGTGGATGCGTCTGCTGCCGCTGCTGGCG...AAAACCTGA\", \"gc_content\": 65.45, \"organism\": \"Escherichia coli general\" (protein MALWMRLL..., run on an A100)"
+    },
+    "async_job": {
+      "tool": "submit_sequence_variants",
+      "result": "pass",
+      "note": "Re-run with the updated harness: pass. get_job_result returns only {'message': 'Job completed successfully'} when no output_dir is given. Content was verified by running scripts/multi_sequence_generation.py in the image: 2 E. coli variants, e.g. ATGGCTCTGTGGATGCGCCTGCTGCCGCTGCTGTGA."
+    }
+  },
+  "known_issues": [
+    "The server prints to stdout during tool calls (e.g. 'Loading CodonTransformer model and tokenizer...', 'Predicting optimized DNA sequence...' from scripts/lib/codon_prediction.py). MCP clients tolerate this.",
+    "The local env has numpy 2.2.6, but upstream CodonTransformer requires numpy<2. The image pins numpy 1.26.4 and torch 2.4.1+cu121 (local: torch 2.9.1).",
+    "huggingface_hub snapshot_download(revision=<sha>) does not write refs/main, so the Dockerfile writes it explicitly. Without it, offline from_pretrained('adibvafa/CodonTransformer') fails."
+  ],
+  "status": "success"
+}
